@@ -27,6 +27,12 @@
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
   --color-brand-muted: var(--brand-muted);
+  --color-brand-blue: var(--brand-blue);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-paper: var(--brand-paper);
+  --color-brand-tomato: var(--brand-tomato);
+  --color-brand-tomato-foreground: var(--brand-tomato-foreground);
+  --color-brand-sun: var(--brand-sun);
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
@@ -73,6 +79,13 @@
   --brand: oklch(0.58 0.2 28);
   --brand-foreground: oklch(0.985 0 0);
   --brand-muted: oklch(0.96 0.02 28);
+  /* Fixed logo palette: the mascot keeps its colors in both themes. */
+  --brand-blue: #3d35e0;
+  --brand-ink: #1b1640;
+  --brand-paper: #ffffff;
+  --brand-tomato: #ff5a47;
+  --brand-tomato-foreground: #1b1640;
+  --brand-sun: #ffcb3d;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);

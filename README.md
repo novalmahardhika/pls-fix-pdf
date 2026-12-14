@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="public/brand/logo-full.svg" alt="Pls Fix PDF" width="520" />
+</p>
+
 # Pls Fix PDF
 
 A local-first PDF toolkit. Merge, organize, split, compress, convert,

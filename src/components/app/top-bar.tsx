@@ -105,13 +105,13 @@ export function TopBar() {
           render={
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label="Close workspace"
               className="shrink-0"
             />
           }
         >
-          <LogoMark className="size-7 rounded-md" />
+          <LogoMark className="size-8" />
         </AlertDialogTrigger>
         <AlertDialogContent>
           <AlertDialogHeader>
