@@ -1,0 +1,199 @@
+"use client";
+
+import type { ReactNode } from "react";
+import {
+  ArrowDownToLineIcon,
+  LockIcon,
+  PlusIcon,
+  Redo2Icon,
+  Settings2Icon,
+  Undo2Icon,
+} from "lucide-react";
+import { toast } from "sonner";
+
+import { LogoMark } from "@/components/brand/logo";
+import { ActivitySheet } from "@/components/app/activity-sheet";
+import { FilePickButton } from "@/components/app/file-pick-button";
+import { ThemeToggle } from "@/components/app/theme-toggle";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import { useFileIntake } from "@/hooks/use-file-intake";
+import { exportPdf } from "@/lib/pdf/actions";
+import { destroyAllPdfDocuments } from "@/lib/pdf/pdfjs";
+import { useDocumentsStore } from "@/lib/stores/documents-store";
+import { useEditorStore } from "@/lib/stores/editor-store";
+import { useIntakeStore } from "@/lib/stores/intake-store";
+import { useProcessingStore } from "@/lib/stores/processing-store";
+
+function IconAction({
+  label,
+  onClick,
+  disabled,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={label}
+            onClick={onClick}
+            disabled={disabled}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function TopBar() {
+  const sources = useDocumentsStore((state) => state.sources);
+  const pages = useDocumentsStore((state) => state.pages);
+  const past = useDocumentsStore((state) => state.past);
+  const future = useDocumentsStore((state) => state.future);
+  const undo = useDocumentsStore((state) => state.undo);
+  const redo = useDocumentsStore((state) => state.redo);
+  const processing = useProcessingStore((state) => state.active);
+  const setInspectorOpen = useEditorStore((state) => state.setInspectorOpen);
+  const { addFiles } = useFileIntake();
+
+  const first = sources[0];
+  const extra = sources.length - 1;
+  const title = first?.name ?? "Untitled workspace";
+
+  const closeWorkspace = () => {
+    destroyAllPdfDocuments();
+    useDocumentsStore.getState().clearWorkspace();
+    useIntakeStore.getState().takeFiles();
+    useEditorStore.getState().setTool("organize");
+    useEditorStore.getState().clearSelection();
+    toast.info("Workspace closed", {
+      description: "Open files were discarded from this tab.",
+    });
+  };
+
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-2 backdrop-blur sm:px-3">
+      <AlertDialog>
+        <AlertDialogTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close workspace"
+              className="shrink-0"
+            />
+          }
+        >
+          <LogoMark className="size-7 rounded-md" />
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Close this workspace?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Open documents, page order, selections, and queued images will be
+              discarded from this tab. Anything you have not exported is lost.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Stay here</AlertDialogCancel>
+            <AlertDialogAction onClick={closeWorkspace}>
+              Close workspace
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <div className="hidden min-w-0 flex-col leading-tight sm:flex">
+        <span className="max-w-52 truncate text-[13px] font-medium" title={title}>
+          {title}
+        </span>
+        <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+          {extra > 0 ? `+${extra} more · ` : ""}
+          {pages.length} pages
+        </span>
+      </div>
+
+      <Badge
+        variant="outline"
+        className="hidden h-5 gap-1 border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-700 md:inline-flex dark:text-emerald-300"
+      >
+        <LockIcon className="size-2.5" aria-hidden="true" />
+        Local only
+      </Badge>
+
+      <div className="ml-auto flex items-center gap-0.5">
+        <IconAction label="Undo" onClick={undo} disabled={past.length === 0}>
+          <Undo2Icon aria-hidden="true" />
+        </IconAction>
+        <IconAction
+          label="Redo"
+          onClick={redo}
+          disabled={future.length === 0}
+        >
+          <Redo2Icon aria-hidden="true" />
+        </IconAction>
+        <div className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
+        <FilePickButton
+          variant="outline"
+          size="sm"
+          accept="application/pdf,.pdf,image/jpeg,image/png,image/webp"
+          multiple
+          onFiles={addFiles}
+          disabled={processing}
+          aria-label="Add PDFs or images"
+        >
+          <PlusIcon aria-hidden="true" />
+          <span className="hidden sm:inline">Add files</span>
+        </FilePickButton>
+        <ActivitySheet />
+        <ThemeToggle />
+        <Button
+          variant="ghost"
+          size="icon"
+          className="lg:hidden"
+          aria-label="Open tool settings"
+          onClick={() => setInspectorOpen(true)}
+        >
+          <Settings2Icon aria-hidden="true" />
+        </Button>
+        <Button
+          size="sm"
+          className="ml-1"
+          disabled={pages.length === 0 || processing}
+          onClick={() => void exportPdf()}
+        >
+          <ArrowDownToLineIcon aria-hidden="true" />
+          <span className="hidden sm:inline">Export</span>
+          <span className="sm:hidden">PDF</span>
+        </Button>
+      </div>
+    </header>
+  );
+}

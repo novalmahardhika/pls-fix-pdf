@@ -1,0 +1,68 @@
+"use client";
+
+import { useState, type ReactElement } from "react";
+import { PlusIcon } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { SignatureCapture } from "./signature-pad";
+import { createId } from "@/lib/id";
+import { useSignaturesStore } from "@/lib/stores/signatures-store";
+
+export function SignatureDialog({
+  trigger,
+  defaultOpen = false,
+}: {
+  trigger?: ReactElement;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const addSignature = useSignaturesStore((state) => state.addSignature);
+  const count = useSignaturesStore((state) => state.signatures.length);
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger
+        render={
+          trigger ?? (
+            <Button variant="outline" size="sm">
+              <PlusIcon aria-hidden="true" />
+              New signature
+            </Button>
+          )
+        }
+      />
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Create a signature</DialogTitle>
+          <DialogDescription>
+            Draw with a pointer or type your name. Signatures live in memory for
+            this session only and are cleared when you reload.
+          </DialogDescription>
+        </DialogHeader>
+        <SignatureCapture
+          onSave={(dataUrl) => {
+            addSignature({
+              id: createId(),
+              name: `Signature ${count + 1}`,
+              dataUrl,
+              createdAt: Date.now(),
+            });
+            toast.success("Signature added", {
+              description: "Session-only — reload to remove it.",
+            });
+            setOpen(false);
+          }}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}

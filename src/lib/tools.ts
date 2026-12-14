@@ -1,0 +1,97 @@
+import { createElement } from "react";
+import {
+  FileImage,
+  Files,
+  Hash,
+  LayoutGrid,
+  Minimize2,
+  PenLine,
+  Scissors,
+  Stamp,
+  type LucideIcon,
+} from "lucide-react";
+
+import type { ToolId } from "./pdf/types";
+
+export interface ToolMeta {
+  id: ToolId;
+  name: string;
+  tagline: string;
+  description: string;
+  icon: LucideIcon;
+}
+
+export const TOOLS: readonly ToolMeta[] = [
+  {
+    id: "organize",
+    name: "Organize",
+    tagline: "Reorder, rotate, delete",
+    description:
+      "Drag pages into the right order, rotate or remove them, then export a clean copy.",
+    icon: LayoutGrid,
+  },
+  {
+    id: "merge",
+    name: "Merge",
+    tagline: "Combine PDFs",
+    description:
+      "Bring several PDFs into one workspace and interleave pages however you like.",
+    icon: Files,
+  },
+  {
+    id: "split",
+    name: "Split",
+    tagline: "Extract ranges",
+    description:
+      "Pull out page ranges or break a document into parts, downloaded separately or zipped.",
+    icon: Scissors,
+  },
+  {
+    id: "compress",
+    name: "Compress",
+    tagline: "Shrink file size",
+    description:
+      "Strip hidden metadata and optimize structure, or rasterize pages for stronger savings.",
+    icon: Minimize2,
+  },
+  {
+    id: "convert",
+    name: "Convert",
+    tagline: "PDF ↔ images",
+    description:
+      "Export pages as JPG or PNG, or turn a stack of images into a tidy PDF.",
+    icon: FileImage,
+  },
+  {
+    id: "watermark",
+    name: "Watermark",
+    tagline: "Text or image stamp",
+    description:
+      "Stamp text or a logo on chosen pages with control over opacity, angle, and tiling.",
+    icon: Stamp,
+  },
+  {
+    id: "page-numbers",
+    name: "Page numbers",
+    tagline: "Number any selection",
+    description:
+      "Add consistent page numbers with custom formats, anchors, and starting values.",
+    icon: Hash,
+  },
+  {
+    id: "fill-sign",
+    name: "Fill & sign",
+    tagline: "Forms and signatures",
+    description:
+      "Fill PDF form fields, flatten them if needed, and place your signature on any page.",
+    icon: PenLine,
+  },
+] as const;
+
+export const TOOL_BY_ID = Object.fromEntries(
+  TOOLS.map((tool) => [tool.id, tool]),
+) as Record<ToolId, ToolMeta>;
+
+export function toolIcon(tool: ToolMeta, className?: string) {
+  return createElement(tool.icon, { className, "aria-hidden": true });
+}
