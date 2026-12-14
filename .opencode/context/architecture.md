@@ -1,0 +1,116 @@
+# Architecture
+
+## Product shape
+
+Two surfaces share the single route `/`:
+
+- **Landing** — marketing/entry screen with the dropzone, tool cards, privacy
+  notes, and activity/privacy dialogs.
+- **Workspace** — the editor: top bar, tool rail, page grid, inspector.
+
+`src/components/app/pdf-app.tsx` switches on state:
+
+```ts
+hasSources = useDocumentsStore(sources.length > 0)
+hasImages  = useIntakeStore(files.length > 0)
+render hasSources || hasImages ? <Workspace /> : <Landing />
+```
+
+There is no separate `/workspace` route. Closing the workspace clears both
+stores and returns to the landing screen.
+
+## Rendering model
+
+- `src/app/layout.tsx` is a server component. It loads Geist via `next/font`,
+  exports metadata/viewport, and wraps the app in `AppProviders`.
+- `AppProviders` is the client boundary: `ThemeProvider` (class strategy,
+  system default), `TooltipProvider`, a local-data bootstrapper that rehydrates
+  persisted stores after mount, and the Sonner `Toaster`.
+- `src/app/page.tsx` stays thin and renders `<PdfApp />`.
+- Static export (`output: "export"`, `trailingSlash: true`) means no route
+  handlers, server actions, or request-time data. Everything is client-side.
+
+## Workspace composition
+
+```text
+Workspace
+  TopBar        file summary, undo/redo, add files, activity, theme, export
+  ToolRail      active tool + status + privacy
+  PageGrid      sortable lazy thumbnails, selection, zoom, single/grid view
+  Inspector     desktop aside / mobile sheet with the active tool panel
+  ProcessingOverlay   progress + cancel
+```
+
+- `src/components/app/inspector.tsx` renders `InspectorAside` on large screens
+  and `InspectorSheet` on small screens; only one is mounted per breakpoint via
+  `useMediaQuery`.
+- `src/components/app/tool-panel.tsx` maps `ToolId` to its panel component.
+- `PageGrid` uses `@dnd-kit` for reordering and cleans stale selections when
+  pages are deleted.
+- `PageThumbnail` requests previews lazily through `usePagePreview` and the
+  cached `pdfjs.ts` helpers.
+- `ProcessingOverlay` reads `useProcessingStore`; `cancelPdfJob` and
+  `cancelRenderJob` stop long jobs.
+
+## Intake flow
+
+```text
+Dropzone / FilePickButton
+  → useFileIntake(files)
+      PDFs:  readPdfFile (size + %PDF check) → loadPdfDocument → addSource
+      Images: assertImageFile → useIntakeStore.addFiles → setTool("convert")
+  → toast summary (errors are listed per file)
+```
+
+- PDFs are validated by MIME/extension, size (`MAX_PDF_BYTES`), and header
+  signature before parsing.
+- Encrypted PDFs surface the pdf.js password error as a toast; there is no
+  password prompt.
+- Adding images alone opens the workspace on the Convert → Images → PDF tab.
+- Removing a source calls `destroyPdfDocument` through `useSourceCleanup` in
+  `workspace.tsx`.
+
+## State ownership
+
+| State | Store | Persisted |
+| --- | --- | --- |
+| Source docs + page order/history | `useDocumentsStore` | No |
+| Active tool, selection, zoom, view mode, inspector | `useEditorStore` | No |
+| Image intake queue | `useIntakeStore` | No |
+| Session signatures | `useSignaturesStore` | No |
+| Job progress | `useProcessingStore` | No |
+| Preferences | `usePreferencesStore` | Yes (`pfd:v1:preferences`) |
+| Export history | `useActivityStore` | Yes (`pfd:v1:activity`) |
+
+`useDocumentsStore` keeps 50 undo/redo snapshots. History contains page
+metadata only; source bytes are shared by reference.
+
+## Downloads and activity
+
+`src/lib/pdf/actions.ts` is the only entry point for output jobs. It:
+
+1. snapshots `sources`/`pages`,
+2. builds a `PdfJob`,
+3. starts `useProcessingStore`,
+4. delegates to `runPdfJob` (Comlink) or a pdf.js render,
+5. delivers bytes with `downloadBytes`/`downloadZip`,
+6. records an activity entry and shows a toast.
+
+Activity entries are metadata only: file name, tool, action, page count, size,
+timestamp.
+
+## Keyboard and responsive behavior
+
+- `useWorkspaceShortcuts` handles Ctrl/Cmd+Z, Shift+Z, Y, A, E, Escape, Delete,
+  R/Shift+R, and +/−; it ignores editable targets.
+- Desktop is a three-column layout (`lg:flex-row`). Below `lg`, the rail and
+  grid stack and the inspector becomes a sheet.
+- The landing page is desktop-first but collapses to one column on mobile.
+
+## Cleanup rules
+
+- `destroyPdfDocument(id)` destroys the loading task and revokes that source's
+  preview URLs.
+- Preview URLs are LRU-capped (`MAX_PREVIEWS = 240`).
+- The worker singleton is reset on worker errors (`resetPdfWorker`).
+- `clearLocalData()` removes every `pfd:*` key and the in-memory fallback.
