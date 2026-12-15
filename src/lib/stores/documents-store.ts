@@ -4,6 +4,7 @@ import { create } from "zustand";
 
 import { createId } from "@/lib/id";
 import type { SourceDocument, WorkspacePage } from "@/lib/pdf/types";
+import { useSigningStore } from "@/lib/stores/signing-store";
 
 const HISTORY_LIMIT = 50;
 
@@ -54,7 +55,7 @@ function pagesForSource(source: SourceDocument): WorkspacePage[] {
   }));
 }
 
-export const useDocumentsStore = create<DocumentsState>()((set) => ({
+export const useDocumentsStore = create<DocumentsState>()((set, get) => ({
   sources: [],
   pages: [],
   activePageId: null,
@@ -71,7 +72,7 @@ export const useDocumentsStore = create<DocumentsState>()((set) => ({
       });
     }),
 
-  removeSource: (sourceId) =>
+  removeSource: (sourceId) => {
     set((state) => {
       const nextPages = state.pages.filter((page) => page.sourceId !== sourceId);
       const activeRemoved =
@@ -84,16 +85,22 @@ export const useDocumentsStore = create<DocumentsState>()((set) => ({
           ? (nextPages[0]?.id ?? null)
           : state.activePageId,
       });
-    }),
+    });
+    useSigningStore
+      .getState()
+      .keepPlacementsForPages(get().pages.map((page) => page.id));
+  },
 
-  clearWorkspace: () =>
+  clearWorkspace: () => {
+    useSigningStore.getState().clearPlacements();
     set({
       sources: [],
       pages: [],
       activePageId: null,
       past: [],
       future: [],
-    }),
+    });
+  },
 
   setActivePage: (pageId) => set({ activePageId: pageId }),
 
@@ -124,7 +131,7 @@ export const useDocumentsStore = create<DocumentsState>()((set) => ({
       });
     }),
 
-  deletePages: (pageIds) =>
+  deletePages: (pageIds) => {
     set((state) => {
       if (pageIds.length === 0) return state;
       const ids = new Set(pageIds);
@@ -137,7 +144,11 @@ export const useDocumentsStore = create<DocumentsState>()((set) => ({
           ? (next[0]?.id ?? null)
           : state.activePageId,
       });
-    }),
+    });
+    useSigningStore
+      .getState()
+      .keepPlacementsForPages(get().pages.map((page) => page.id));
+  },
 
   duplicatePages: (pageIds) =>
     set((state) => {
@@ -153,7 +164,7 @@ export const useDocumentsStore = create<DocumentsState>()((set) => ({
       return withHistory(state, { pages: next });
     }),
 
-  undo: () =>
+  undo: () => {
     set((state) => {
       const previous = state.past.at(-1);
       if (!previous) return state;
@@ -163,9 +174,13 @@ export const useDocumentsStore = create<DocumentsState>()((set) => ({
         past: state.past.slice(0, -1),
         future: [snapshot(state), ...state.future].slice(0, HISTORY_LIMIT),
       };
-    }),
+    });
+    useSigningStore
+      .getState()
+      .keepPlacementsForPages(get().pages.map((page) => page.id));
+  },
 
-  redo: () =>
+  redo: () => {
     set((state) => {
       const next = state.future[0];
       if (!next) return state;
@@ -175,7 +190,11 @@ export const useDocumentsStore = create<DocumentsState>()((set) => ({
         past: [...state.past, snapshot(state)].slice(-HISTORY_LIMIT),
         future: state.future.slice(1),
       };
-    }),
+    });
+    useSigningStore
+      .getState()
+      .keepPlacementsForPages(get().pages.map((page) => page.id));
+  },
 }));
 
 export function getPageLabel(

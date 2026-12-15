@@ -85,7 +85,7 @@ Job kinds:
 | `images-to-pdf` | Embed images with page size, orientation, and margin |
 | `watermark` | Text or image stamps, optional tiling, target page list |
 | `page-numbers` | Formatted numbers with anchor, start, skip-first |
-| `sign` | Stamp signature images at anchors |
+| `sign` | Stamp signature images at normalized page positions |
 | `fill-form` | Fill AcroForm fields and optionally flatten |
 
 ## Actions layer
@@ -112,6 +112,11 @@ Exports: `exportPdf`, `splitPdf`, `optimizePdf`, `imagesToPdf`,
   It throws `PageRangeError` with actionable messages.
 - `src/lib/pdf/anchors.ts` maps anchors (top-left … middle-center … etc.) to
   pdf-lib coordinates with margins and clamping.
+- `src/lib/pdf/signature-placement.ts` maps normalized signature placements
+  (`xRatio`/`yRatio` center, `widthRatio` against the displayed page width)
+  to pdf-lib draw rectangles for page rotations `0`, `90`, `180`, and `270`,
+  clamping centers so signatures stay on the page. The worker uses the same
+  helper for preview/export parity and draws the image upright.
 
 ## Compression modes
 
@@ -131,6 +136,11 @@ Both modes report the final size and record activity.
   stamps an image instead.
 - Signatures are drawn/typed in-session (`useSignaturesStore`) and converted to
   `ImagePayload` by `signatureToImage`. They are never persisted.
+- Signed placements live in `useSigningStore` for the session only, use
+  normalized page coordinates (center plus width ratio), and are cleared when
+  their page or signature is removed or the workspace closes. The preview
+  supports dragging, corner resizing, arrow-key nudging, multiple placements,
+  and read-only overlays on workspace page cards.
 - Flattening applies form values and removes interactivity.
 
 ## Adding a job

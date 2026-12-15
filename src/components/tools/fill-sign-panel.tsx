@@ -3,9 +3,11 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import {
   CheckIcon,
+  CrosshairIcon,
   FileSignatureIcon,
   FormInputIcon,
   PenLineIcon,
+  PlusIcon,
   RefreshCwIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -19,7 +21,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { NativeSelectOption } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  AnchorPicker,
   FieldLabel,
   InlineNote,
   PanelSection,
@@ -29,17 +30,31 @@ import {
 } from "@/components/app/controls";
 import { BaseNameField, PageCountHint } from "./shared";
 import { SignatureDialog } from "./signature-dialog";
+import { SignatureStage } from "./signature-stage";
 import { useBaseName } from "@/hooks/use-base-name";
+import { usePageSize } from "@/hooks/use-page-size";
 import { toAppError } from "@/lib/errors";
 import { pluralize } from "@/lib/format";
-import type { PageAnchor } from "@/lib/pdf/anchors";
 import { fillFormPdf, signPdf } from "@/lib/pdf/actions";
 import { getPageFormFields } from "@/lib/pdf/pdfjs";
-import type { FormField, FormValue } from "@/lib/pdf/types";
+import {
+  SIGNATURE_MAX_WIDTH_RATIO,
+  SIGNATURE_MIN_WIDTH_RATIO,
+  clampSignatureCenter,
+} from "@/lib/pdf/signature-placement";
+import type {
+  FormField,
+  FormValue,
+  SignatureAsset,
+} from "@/lib/pdf/types";
 import { useDocumentsStore } from "@/lib/stores/documents-store";
 import { usePreferencesStore } from "@/lib/stores/preferences-store";
 import { useProcessingStore } from "@/lib/stores/processing-store";
 import { useSignaturesStore } from "@/lib/stores/signatures-store";
+import { useSigningStore } from "@/lib/stores/signing-store";
+
+const DEFAULT_SIGNATURE_WIDTH_RATIO = 0.28;
+const DEFAULT_SIGNATURE_OPACITY = 1;
 
 function initialValue(field: FormField): FormValue {
   if (field.kind === "checkbox") return field.value === "true";
@@ -339,13 +354,17 @@ function SignatureTab({ close }: { close?: () => void }) {
   const activePageId = useDocumentsStore((state) => state.activePageId);
   const signatures = useSignaturesStore((state) => state.signatures);
   const removeSignature = useSignaturesStore((state) => state.removeSignature);
+  const placements = useSigningStore((state) => state.placements);
+  const selectedPlacementId = useSigningStore(
+    (state) => state.selectedPlacementId,
+  );
+  const addPlacement = useSigningStore((state) => state.addPlacement);
+  const updatePlacement = useSigningStore((state) => state.updatePlacement);
+  const removePlacement = useSigningStore((state) => state.removePlacement);
+  const selectPlacement = useSigningStore((state) => state.selectPlacement);
   const processing = useProcessingStore((state) => state.active);
   const [selectedId, setSelectedId] = useState<string>("");
   const [pageId, setPageId] = useState<string>(activePageId ?? "");
-  const [widthRatio, setWidthRatio] = useState(0.28);
-  const [anchor, setAnchor] = useState<PageAnchor>("bottom-right");
-  const [margin, setMargin] = useState(36);
-  const [opacity, setOpacity] = useState(100);
   const [baseName, setBaseName] = useBaseName();
 
   const activeSignatureId = signatures.some(
@@ -358,20 +377,125 @@ function SignatureTab({ close }: { close?: () => void }) {
   );
   const currentPageId = pages.some((page) => page.id === pageId)
     ? pageId
-    : pages.some((page) => page.id === activePageId)
-      ? (activePageId as string)
+    : pages.some((page) => page.id === activePageId) && activePageId !== null
+      ? activePageId
       : (pages[0]?.id ?? "");
   const pageIndex = pages.findIndex((page) => page.id === currentPageId);
+  const currentPage = pages.find((page) => page.id === currentPageId);
+  const pageSize = usePageSize(currentPage);
   const sourceById = useMemo(
     () => new Map(sources.map((source) => [source.id, source.name])),
     [sources],
   );
+  const pagePlacements = useMemo(
+    () => placements.filter((placement) => placement.pageId === currentPageId),
+    [placements, currentPageId],
+  );
+  const selectedPlacement =
+    pagePlacements.find((placement) => placement.id === selectedPlacementId) ??
+    null;
+  const selectedPlacementSignature =
+    signatures.find(
+      (signature) => signature.id === selectedPlacement?.signatureId,
+    ) ?? null;
+
+  const requests = useMemo(
+    () =>
+      placements.flatMap((placement) => {
+        const signature = signatures.find(
+          (item) => item.id === placement.signatureId,
+        );
+        if (!signature) return [];
+        return [
+          {
+            pageId: placement.pageId,
+            signature,
+            xRatio: placement.xRatio,
+            yRatio: placement.yRatio,
+            widthRatio: placement.widthRatio,
+            opacity: placement.opacity,
+          },
+        ];
+      }),
+    [placements, signatures],
+  );
+
+  const placeSignature = (
+    signature: SignatureAsset,
+    center?: { xRatio: number; yRatio: number },
+  ) => {
+    if (!currentPage) return;
+    const rawX = center?.xRatio ?? 0.5;
+    const rawY = center?.yRatio ?? 0.5;
+    const clamped = pageSize
+      ? clampSignatureCenter({
+          xRatio: rawX,
+          yRatio: rawY,
+          widthRatio: DEFAULT_SIGNATURE_WIDTH_RATIO,
+          page: pageSize,
+          image: { width: signature.width, height: signature.height },
+        })
+      : { xRatio: rawX, yRatio: rawY };
+    addPlacement({
+      pageId: currentPage.id,
+      signatureId: signature.id,
+      xRatio: clamped.xRatio,
+      yRatio: clamped.yRatio,
+      widthRatio: DEFAULT_SIGNATURE_WIDTH_RATIO,
+      opacity: DEFAULT_SIGNATURE_OPACITY,
+    });
+  };
+
+  const updateSelectedWidth = (widthRatio: number) => {
+    if (!selectedPlacement) return;
+    const clamped =
+      pageSize && selectedPlacementSignature
+        ? clampSignatureCenter({
+            xRatio: selectedPlacement.xRatio,
+            yRatio: selectedPlacement.yRatio,
+            widthRatio,
+            page: pageSize,
+            image: {
+              width: selectedPlacementSignature.width,
+              height: selectedPlacementSignature.height,
+            },
+          })
+        : {
+            xRatio: selectedPlacement.xRatio,
+            yRatio: selectedPlacement.yRatio,
+          };
+    updatePlacement(selectedPlacement.id, { widthRatio, ...clamped });
+  };
+
+  const updateSelectedOpacity = (percent: number) => {
+    if (!selectedPlacement) return;
+    updatePlacement(selectedPlacement.id, {
+      opacity: Math.min(1, Math.max(0.2, percent / 100)),
+    });
+  };
+
+  const centerSelected = () => {
+    if (!selectedPlacement) return;
+    const clamped = pageSize && selectedPlacementSignature
+      ? clampSignatureCenter({
+          xRatio: 0.5,
+          yRatio: 0.5,
+          widthRatio: selectedPlacement.widthRatio,
+          page: pageSize,
+          image: {
+            width: selectedPlacementSignature.width,
+            height: selectedPlacementSignature.height,
+          },
+        })
+      : { xRatio: 0.5, yRatio: 0.5 };
+    updatePlacement(selectedPlacement.id, clamped);
+  };
 
   return (
     <div className="flex flex-col gap-6">
       <PanelSection
         title="Your signatures"
-        description="Session-only. Draw or type a new one whenever you need it."
+        description="Session-only. Choose one to place, or create a new one."
       >
         {signatures.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed p-5 text-center">
@@ -381,7 +505,12 @@ function SignatureTab({ close }: { close?: () => void }) {
             <p className="text-xs text-muted-foreground">
               No signatures yet. Create one to place on the page.
             </p>
-            <SignatureDialog />
+            <SignatureDialog
+              onCreated={(signature) => {
+                setSelectedId(signature.id);
+                placeSignature(signature);
+              }}
+            />
           </div>
         ) : (
           <>
@@ -411,7 +540,7 @@ function SignatureTab({ close }: { close?: () => void }) {
                       type="button"
                       aria-label={`Delete ${signature.name}`}
                       onClick={() => removeSignature(signature.id)}
-                      className="absolute top-1 right-1 grid size-5 place-items-center rounded-full bg-background/90 text-muted-foreground shadow-sm hover:text-destructive"
+                      className="absolute top-1 right-1 grid size-5 place-items-center rounded-full bg-background/90 text-muted-foreground shadow-sm outline-none hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <Trash2Icon className="size-3" aria-hidden="true" />
                     </button>
@@ -424,16 +553,30 @@ function SignatureTab({ close }: { close?: () => void }) {
                 );
               })}
             </div>
-            <SignatureDialog />
+            <SignatureDialog
+              onCreated={(signature) => {
+                setSelectedId(signature.id);
+                placeSignature(signature);
+              }}
+            />
           </>
         )}
       </PanelSection>
 
-      <PanelSection title="Placement">
+      <PanelSection
+        title="Placement"
+        description="Choose a page, then drag your signature to the exact spot."
+      >
         <SelectField
           label="Page"
           value={currentPageId}
-          onChange={setPageId}
+          onChange={(nextPageId) => {
+            setPageId(nextPageId);
+            const first = placements.find(
+              (placement) => placement.pageId === nextPageId,
+            );
+            selectPlacement(first?.id ?? null);
+          }}
           hint={pageIndex >= 0 ? `page ${pageIndex + 1}` : undefined}
         >
           {pages.map((page, index) => (
@@ -442,41 +585,94 @@ function SignatureTab({ close }: { close?: () => void }) {
             </NativeSelectOption>
           ))}
         </SelectField>
-        <div className="flex items-end justify-between gap-3">
-          <AnchorPicker value={anchor} onChange={setAnchor} />
-          <div className="flex flex-1 flex-col gap-2">
+
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] text-muted-foreground">
+            {pluralize(pagePlacements.length, "signature")} on this page
+          </span>
+          <Button
+            variant="outline"
+            size="xs"
+            disabled={!selected || !pageSize || processing}
+            onClick={() => {
+              if (selected) placeSignature(selected);
+            }}
+          >
+            <PlusIcon aria-hidden="true" />
+            Add to page
+          </Button>
+        </div>
+
+        {currentPage ? (
+          <SignatureStage
+            page={currentPage}
+            pageNumber={pageIndex + 1}
+            pageSize={pageSize}
+            placements={pagePlacements}
+            signatures={signatures}
+            selectedPlacementId={selectedPlacementId}
+            selectedSignature={selected}
+            onSelectPlacement={selectPlacement}
+            onUpdatePlacement={updatePlacement}
+            onRemovePlacement={removePlacement}
+            onAddPlacementAt={(center) => {
+              if (selected) placeSignature(selected, center);
+            }}
+          />
+        ) : null}
+
+        {selectedPlacement ? (
+          <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3">
             <RangeField
               label="Signature width"
-              value={widthRatio}
-              min={0.1}
-              max={0.7}
+              value={selectedPlacement.widthRatio}
+              min={SIGNATURE_MIN_WIDTH_RATIO}
+              max={SIGNATURE_MAX_WIDTH_RATIO}
               step={0.02}
               format={(value) => `${Math.round(value * 100)}% of page`}
-              onValueChange={setWidthRatio}
+              onValueChange={updateSelectedWidth}
             />
             <RangeField
               label="Opacity"
-              value={opacity}
+              value={Math.round(selectedPlacement.opacity * 100)}
               min={20}
               max={100}
               step={5}
               format={(value) => `${value}%`}
-              onValueChange={setOpacity}
+              onValueChange={updateSelectedOpacity}
             />
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="xs"
+                className="flex-1"
+                onClick={centerSelected}
+              >
+                <CrosshairIcon aria-hidden="true" />
+                Center on page
+              </Button>
+              <Button
+                variant="outline"
+                size="xs"
+                className="flex-1 text-destructive hover:text-destructive"
+                onClick={() => removePlacement(selectedPlacement.id)}
+              >
+                <Trash2Icon aria-hidden="true" />
+                Remove
+              </Button>
+            </div>
           </div>
-        </div>
-        <RangeField
-          label="Edge margin"
-          value={margin}
-          min={0}
-          max={120}
-          step={2}
-          format={(value) => `${value} pt`}
-          onValueChange={setMargin}
-        />
+        ) : (
+          <PageCountHint>
+            {pagePlacements.length > 0
+              ? "Select a signature on the page to resize or adjust it."
+              : "Choose a signature above, then click the page or use Add to page."}
+          </PageCountHint>
+        )}
+
         <PageCountHint>
-          The signature is placed on the page you choose. Width scales with the
-          page so it looks right on mixed sizes.
+          Positions are stored relative to the page, so the preview and export
+          stay aligned across rotations and mixed page sizes.
         </PageCountHint>
       </PanelSection>
 
@@ -484,27 +680,20 @@ function SignatureTab({ close }: { close?: () => void }) {
         <BaseNameField value={baseName} onChange={setBaseName} />
         <Button
           className="w-full"
-          disabled={!selected || pageIndex < 0 || processing}
+          disabled={requests.length === 0 || processing}
           onClick={() => {
-            if (!selected) return;
+            if (requests.length === 0) return;
             close?.();
             void signPdf({
-              requests: [
-                {
-                  pageId: currentPageId,
-                  signature: selected,
-                  widthRatio,
-                  anchor,
-                  margin,
-                  opacity: opacity / 100,
-                },
-              ],
+              requests,
               baseName: baseName.trim() || undefined,
             });
           }}
         >
           <PenLineIcon aria-hidden="true" />
-          Place signature
+          {requests.length === 1
+            ? "Place signature"
+            : `Place ${requests.length} signatures`}
         </Button>
         <InlineNote>
           This adds a visual signature image. It is not a cryptographic digital

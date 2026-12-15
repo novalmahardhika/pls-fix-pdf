@@ -19,6 +19,12 @@ const CANVAS_WIDTH = 640;
 const CANVAS_HEIGHT = 220;
 const INK = "#111827";
 
+export interface CapturedSignature {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
 function setupCanvas(canvas: HTMLCanvasElement) {
   canvas.width = CANVAS_WIDTH;
   canvas.height = CANVAS_HEIGHT;
@@ -32,7 +38,7 @@ function setupCanvas(canvas: HTMLCanvasElement) {
   return context;
 }
 
-function DrawPad({ onSave }: { onSave: (dataUrl: string) => void }) {
+function DrawPad({ onSave }: { onSave: (signature: CapturedSignature) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const last = useRef<{ x: number; y: number } | null>(null);
@@ -124,7 +130,13 @@ function DrawPad({ onSave }: { onSave: (dataUrl: string) => void }) {
           disabled={!hasInk}
           onClick={() => {
             const canvas = canvasRef.current;
-            if (canvas) onSave(canvas.toDataURL("image/png"));
+            if (canvas) {
+              onSave({
+                dataUrl: canvas.toDataURL("image/png"),
+                width: canvas.width,
+                height: canvas.height,
+              });
+            }
           }}
         >
           <PenLineIcon aria-hidden="true" />
@@ -135,7 +147,7 @@ function DrawPad({ onSave }: { onSave: (dataUrl: string) => void }) {
   );
 }
 
-function TypedPad({ onSave }: { onSave: (dataUrl: string) => void }) {
+function TypedPad({ onSave }: { onSave: (signature: CapturedSignature) => void }) {
   const [name, setName] = useState("");
 
   const save = () => {
@@ -155,7 +167,11 @@ function TypedPad({ onSave }: { onSave: (dataUrl: string) => void }) {
     context.font =
       'italic 78px "Segoe Script", "Brush Script MT", "Lucida Handwriting", cursive';
     context.fillText(trimmed, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 4, CANVAS_WIDTH - 64);
-    onSave(canvas.toDataURL("image/png"));
+    onSave({
+      dataUrl: canvas.toDataURL("image/png"),
+      width: canvas.width,
+      height: canvas.height,
+    });
   };
 
   return (
@@ -195,7 +211,7 @@ function TypedPad({ onSave }: { onSave: (dataUrl: string) => void }) {
 export function SignatureCapture({
   onSave,
 }: {
-  onSave: (dataUrl: string) => void;
+  onSave: (signature: CapturedSignature) => void;
 }) {
   const [tab, setTab] = useState("draw");
 

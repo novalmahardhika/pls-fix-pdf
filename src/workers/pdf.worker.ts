@@ -14,6 +14,7 @@ import {
 } from "pdf-lib";
 
 import { anchorPoint } from "../lib/pdf/anchors";
+import { signatureDrawRect } from "../lib/pdf/signature-placement";
 import { PAGE_SIZES } from "../lib/config";
 import type {
   ExportOptions,
@@ -547,20 +548,23 @@ async function applySignatures(
     }
 
     const { width, height } = page.getSize();
-    const imageWidth = width * placement.widthRatio;
-    const imageHeight = (image.height / image.width) * imageWidth;
-    const point = anchorPoint(
-      placement.anchor,
-      { width, height },
-      { width: imageWidth, height: imageHeight },
-      placement.margin,
-    );
+    const rect = signatureDrawRect({
+      pageWidth: width,
+      pageHeight: height,
+      rotation: page.getRotation().angle,
+      xRatio: placement.xRatio,
+      yRatio: placement.yRatio,
+      widthRatio: placement.widthRatio,
+      imageWidth: image.width,
+      imageHeight: image.height,
+    });
 
     page.drawImage(image, {
-      x: point.x,
-      y: point.y,
-      width: imageWidth,
-      height: imageHeight,
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+      rotate: degrees(rect.rotation),
       opacity: placement.opacity,
     });
 
