@@ -9,8 +9,8 @@ export function signatureToImage(signature: SignatureAsset): ImagePayload {
     name: `${signature.id}.png`,
     bytes: toArrayBuffer(dataUrlToBytes(signature.dataUrl)),
     type: "png",
-    width: 0,
-    height: 0,
+    width: signature.width,
+    height: signature.height,
   };
 }
 

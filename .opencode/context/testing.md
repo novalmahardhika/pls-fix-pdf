@@ -15,6 +15,10 @@ pnpm test:watch    # watch mode
 - Existing coverage:
   - `src/lib/pdf/ranges.test.ts` — parsing, grouping, serialization, errors
   - `src/lib/pdf/anchors.test.ts` — placement math and clamping
+  - `src/lib/pdf/signature-placement.test.ts` — normalized signature mapping,
+    rotations, clamping, and aspect handling
+  - `src/lib/stores/signing-store.test.ts` — placement CRUD and session
+    cleanup when pages, signatures, or the workspace are removed
   - `src/lib/files.test.ts` — PDF/image validation, header checks, data URLs
   - `src/lib/format.test.ts` — bytes, file names, pluralization
   - `src/lib/storage/schemas.test.ts` — zod defaults, fallbacks, activity caps
@@ -92,6 +96,8 @@ truncated base64 images.
 6. images → PDF (2 pages)
 7. watermark + page numbers
 8. fill a form without flattening
+9. drag a signature onto a rotated page and assert the exported image
+   placement from the PDF content stream
 
 ## Production check
 

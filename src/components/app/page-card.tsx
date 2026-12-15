@@ -22,9 +22,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { PageThumbnail } from "@/components/app/page-thumbnail";
+import { PageSignatureOverlay } from "@/components/app/page-signature-overlay";
 import type { WorkspacePage } from "@/lib/pdf/types";
 import { useDocumentsStore } from "@/lib/stores/documents-store";
 import { useEditorStore } from "@/lib/stores/editor-store";
+import { useSigningStore } from "@/lib/stores/signing-store";
 
 interface PageCardProps {
   page: WorkspacePage;
@@ -58,6 +60,9 @@ export function PageCard({ page, index }: PageCardProps) {
 
   const isActivePage = useDocumentsStore(
     (state) => state.activePageId === page.id,
+  );
+  const hasSignaturePlacements = useSigningStore((state) =>
+    state.placements.some((placement) => placement.pageId === page.id),
   );
   const highlighted = selected || (selectionEmpty && isActivePage);
 
@@ -98,6 +103,10 @@ export function PageCard({ page, index }: PageCardProps) {
             className="pointer-events-none select-none"
           />
         </button>
+
+        {hasSignaturePlacements ? (
+          <PageSignatureOverlay page={page} />
+        ) : null}
 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-1 bg-gradient-to-t from-black/45 to-transparent p-2 pt-8">
           <Badge className="h-5 bg-white/90 px-1.5 font-mono text-[10px] text-zinc-900">

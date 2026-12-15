@@ -15,10 +15,21 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+function isSignatureOverlayTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element && Boolean(target.closest("[data-signature-overlay]"))
+  );
+}
+
 export function useWorkspaceShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target)) return;
+      if (
+        isEditableTarget(event.target) ||
+        isSignatureOverlayTarget(event.target)
+      ) {
+        return;
+      }
       const mod = event.metaKey || event.ctrlKey;
       const editor = useEditorStore.getState();
       const documents = useDocumentsStore.getState();
