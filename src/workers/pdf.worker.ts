@@ -3,6 +3,7 @@ import {
   PDFCheckBox,
   PDFDocument,
   PDFDropdown,
+  PDFName,
   PDFOptionList,
   PDFRadioGroup,
   PDFTextField,
@@ -14,6 +15,9 @@ import {
 } from "pdf-lib";
 
 import { anchorPoint } from "../lib/pdf/anchors";
+import { isUntouchedSingleSource, shouldKeepOriginal } from "../lib/pdf/optimize";
+import { sanitizePdfText, wrapText } from "../lib/office/word-layout";
+import type { DocxBlock, DocxRunData } from "../lib/office/types";
 import { PAGE_SIZES } from "../lib/config";
 import type {
   ExportOptions,
@@ -57,12 +61,14 @@ function makeOutput(
   bytes: Uint8Array,
   fileName: string,
   pageCount: number,
+  keptOriginal = false,
 ): PdfOutputPayload {
   return {
     fileName,
     bytes: toArrayBuffer(bytes),
     pageCount,
     size: bytes.byteLength,
+    ...(keptOriginal ? { keptOriginal: true } : {}),
   };
 }
 
@@ -150,6 +156,9 @@ function applyMetadata(
     document.setSubject("");
     document.setKeywords([]);
     document.setTitle(options.title ?? "");
+    // Drop the XMP metadata stream as well, so in-place optimization does not
+    // leave the original metadata behind.
+    document.catalog.delete(PDFName.of("Metadata"));
     return;
   }
 
@@ -233,39 +242,56 @@ async function runOptimize(
   job: Extract<PdfJob, { kind: "optimize" }>,
   onProgress?: (progress: ProgressUpdate) => void,
 ): Promise<PdfResult> {
-  const docs = await loadSourceDocs(job.sources, job.id, onProgress);
-  const output = await buildDocument(docs, job.pages, job.id, onProgress);
-  applyMetadata(output, job.options, true);
-  const optimized = await saveDocument(
-    output,
-    pdfName(job.options.baseName),
-    job.pages.length,
+  const untouched = isUntouchedSingleSource(
+    job.sources,
+    job.pages,
+    (page) => page.pageIndex,
   );
 
-  const onlySource = job.sources[0];
-  const untouched =
-    job.sources.length === 1 &&
-    onlySource !== undefined &&
-    job.pages.length === onlySource.pageCount &&
-    job.pages.every(
-      (page, index) =>
-        page.sourceId === onlySource.id &&
-        page.pageIndex === index &&
-        page.rotation === 0,
+  let optimized: PdfOutputPayload;
+
+  if (untouched) {
+    assertNotCancelled(job.id);
+    report(onProgress, "Opening documents", 1, 1);
+    // Saving the original document in place preserves form fields, links,
+    // outlines, and other catalog-level data that page copying would drop.
+    const document = await PDFDocument.load(untouched.bytes, {
+      updateMetadata: false,
+    });
+    applyMetadata(document, job.options, true);
+    assertNotCancelled(job.id);
+    report(onProgress, "Writing PDF", job.pages.length, job.pages.length);
+    optimized = await saveDocument(
+      document,
+      pdfName(job.options.baseName),
+      job.pages.length,
     );
+  } else {
+    const docs = await loadSourceDocs(job.sources, job.id, onProgress);
+    const output = await buildDocument(docs, job.pages, job.id, onProgress);
+    applyMetadata(output, job.options, true);
+    optimized = await saveDocument(
+      output,
+      pdfName(job.options.baseName),
+      job.pages.length,
+    );
+  }
 
   if (
-    job.options.keepIfLarger &&
     untouched &&
-    onlySource &&
-    optimized.size >= onlySource.bytes.byteLength
+    shouldKeepOriginal({
+      keepIfLarger: job.options.keepIfLarger,
+      originalBytes: untouched.bytes.byteLength,
+      outputBytes: optimized.size,
+    })
   ) {
     return {
       outputs: [
         makeOutput(
-          new Uint8Array(onlySource.bytes),
+          new Uint8Array(untouched.bytes),
           pdfName(job.options.baseName),
-          onlySource.pageCount,
+          untouched.pageCount,
+          true,
         ),
       ],
     };
@@ -665,6 +691,321 @@ async function runFillForm(
   return { outputs: [file] };
 }
 
+interface StyledPiece {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  whitespace: boolean;
+  newline: boolean;
+}
+
+function runPiecesFromBlock(runs: DocxRunData[]): StyledPiece[] {
+  const pieces: StyledPiece[] = [];
+  for (const run of runs) {
+    const sanitized = sanitizePdfText(run.text);
+    const segments = sanitized.split("\n");
+    segments.forEach((segment, segmentIndex) => {
+      if (segmentIndex > 0) {
+        pieces.push({
+          text: "",
+          bold: Boolean(run.bold),
+          italic: Boolean(run.italic),
+          underline: Boolean(run.underline),
+          whitespace: false,
+          newline: true,
+        });
+      }
+      for (const part of segment.split(/(\s+)/)) {
+        if (!part) continue;
+        pieces.push({
+          text: part,
+          bold: Boolean(run.bold),
+          italic: Boolean(run.italic),
+          underline: Boolean(run.underline),
+          whitespace: /^\s+$/.test(part),
+          newline: false,
+        });
+      }
+    });
+  }
+  return pieces;
+}
+
+async function runDocxToPdf(
+  job: Extract<PdfJob, { kind: "docx-to-pdf" }>,
+  onProgress?: (progress: ProgressUpdate) => void,
+): Promise<PdfResult> {
+  const output = await PDFDocument.create();
+  const fonts = {
+    regular: await output.embedFont(StandardFonts.Helvetica),
+    bold: await output.embedFont(StandardFonts.HelveticaBold),
+    italic: await output.embedFont(StandardFonts.HelveticaOblique),
+    boldItalic: await output.embedFont(StandardFonts.HelveticaBoldOblique),
+  };
+  const fontFor = (style: { bold?: boolean; italic?: boolean }): PDFFont => {
+    if (style.bold && style.italic) return fonts.boldItalic;
+    if (style.bold) return fonts.bold;
+    if (style.italic) return fonts.italic;
+    return fonts.regular;
+  };
+
+  const size = PAGE_SIZES[job.options.pageSize] ?? PAGE_SIZES.a4;
+  const margin = Math.max(18, Math.min(120, job.options.margin));
+  const contentWidth = Math.max(72, size.width - margin * 2);
+  const textColor = rgb(0.1, 0.1, 0.1);
+  const gridColor = rgb(0.78, 0.78, 0.78);
+
+  let page = output.addPage([size.width, size.height]);
+  let cursorY = size.height - margin;
+
+  const newPage = () => {
+    page = output.addPage([size.width, size.height]);
+    cursorY = size.height - margin;
+  };
+  const ensureSpace = (needed: number) => {
+    if (cursorY - needed < margin) newPage();
+  };
+
+  const measurePieces = (pieces: StyledPiece[], fontSize: number): number =>
+    pieces.reduce(
+      (total, piece) =>
+        total +
+        (piece.newline
+          ? 0
+          : fontFor(piece).widthOfTextAtSize(piece.text, fontSize)),
+      0,
+    );
+
+  const drawStyledLine = (
+    pieces: StyledPiece[],
+    fontSize: number,
+    xStart: number,
+    baselineY: number,
+  ): void => {
+    let x = xStart;
+    for (const piece of pieces) {
+      if (!piece.text) continue;
+      const font = fontFor(piece);
+      page.drawText(piece.text, {
+        x,
+        y: baselineY,
+        size: fontSize,
+        font,
+        color: textColor,
+      });
+      const width = font.widthOfTextAtSize(piece.text, fontSize);
+      if (piece.underline) {
+        page.drawLine({
+          start: { x, y: baselineY - 1.5 },
+          end: { x: x + width, y: baselineY - 1.5 },
+          thickness: 0.6,
+          color: textColor,
+        });
+      }
+      x += width;
+    }
+  };
+
+  const drawParagraph = (
+    block: Extract<DocxBlock, { type: "paragraph" }>,
+  ): void => {
+    const headingSize =
+      block.heading === 1 ? 20 : block.heading === 2 ? 16 : 13;
+    const fontSize = block.heading ? headingSize : 11;
+    const lineHeight = fontSize * 1.4;
+    const indent = block.list ? 16 : 0;
+    const maxWidth = Math.max(24, contentWidth - indent);
+    const pieces = runPiecesFromBlock(block.runs);
+
+    if (block.heading) {
+      if (cursorY < size.height - margin - 1) {
+        cursorY -= block.heading === 1 ? 8 : 5;
+      }
+    }
+
+    const lines: StyledPiece[][] = [];
+    let line: StyledPiece[] = [];
+
+    const flushLine = () => {
+      while (line.length > 0 && line[line.length - 1]?.whitespace) {
+        line.pop();
+      }
+      lines.push(line);
+      line = [];
+    };
+
+    const pushLongWord = (piece: StyledPiece) => {
+      const font = fontFor(piece);
+      let chunk = "";
+      for (const char of piece.text) {
+        if (
+          chunk.length > 0 &&
+          font.widthOfTextAtSize(chunk + char, fontSize) > maxWidth
+        ) {
+          line.push({ ...piece, text: chunk, whitespace: false });
+          flushLine();
+          chunk = char;
+        } else {
+          chunk += char;
+        }
+      }
+      if (chunk) line.push({ ...piece, text: chunk, whitespace: false });
+    };
+
+    for (const piece of pieces) {
+      if (piece.newline) {
+        flushLine();
+        continue;
+      }
+      if (piece.whitespace) {
+        if (line.length > 0) line.push(piece);
+        continue;
+      }
+      const pieceWidth = fontFor(piece).widthOfTextAtSize(
+        piece.text,
+        fontSize,
+      );
+      const lineWidth = measurePieces(line, fontSize);
+      if (line.length === 0) {
+        if (pieceWidth > maxWidth) pushLongWord(piece);
+        else line.push(piece);
+      } else if (lineWidth + pieceWidth <= maxWidth) {
+        line.push(piece);
+      } else {
+        flushLine();
+        if (pieceWidth > maxWidth) pushLongWord(piece);
+        else line.push(piece);
+      }
+    }
+    if (line.length > 0 || lines.length === 0) flushLine();
+
+    let firstLine = true;
+    for (const currentLine of lines) {
+      ensureSpace(lineHeight);
+      const baseline = cursorY - fontSize;
+      const lineWidth = measurePieces(currentLine, fontSize);
+      let offset = 0;
+      if (block.alignment === "center") {
+        offset = Math.max(0, (maxWidth - lineWidth) / 2);
+      } else if (block.alignment === "right") {
+        offset = Math.max(0, maxWidth - lineWidth);
+      }
+      if (block.list && firstLine) {
+        page.drawText("-", {
+          x: margin + 2,
+          y: baseline,
+          size: fontSize,
+          font: fonts.regular,
+          color: textColor,
+        });
+      }
+      drawStyledLine(
+        currentLine,
+        fontSize,
+        margin + indent + offset,
+        baseline,
+      );
+      cursorY -= lineHeight;
+      firstLine = false;
+    }
+
+    cursorY -= block.heading ? 8 : 5;
+  };
+
+  const drawTable = (block: Extract<DocxBlock, { type: "table" }>): void => {
+    const columns = block.rows.reduce(
+      (count, row) => Math.max(count, row.length),
+      0,
+    );
+    if (columns === 0) return;
+    const columnWidth = contentWidth / columns;
+    const padding = 5;
+    const fontSize = 9.5;
+    const lineHeight = 12.5;
+    const cellTextWidth = Math.max(12, columnWidth - padding * 2);
+
+    for (const row of block.rows) {
+      assertNotCancelled(job.id);
+      const cells: Array<{ lines: string[]; bold: boolean }> = [];
+      let maxLines = 1;
+      for (let column = 0; column < columns; column += 1) {
+        const runs = row[column] ?? [];
+        const text = runs
+          .map((run) => sanitizePdfText(run.text))
+          .join("");
+        const bold =
+          runs.length > 0 &&
+          runs.every((run) => run.bold || run.text.trim().length === 0);
+        const font = bold ? fonts.bold : fonts.regular;
+        const lines = wrapText(text, cellTextWidth, (value) =>
+          font.widthOfTextAtSize(value, fontSize),
+        );
+        maxLines = Math.max(maxLines, lines.length);
+        cells.push({ lines, bold });
+      }
+      const rowHeight = Math.max(18, maxLines * lineHeight + padding * 2);
+      ensureSpace(rowHeight);
+      const rowTop = cursorY;
+
+      for (let column = 0; column < columns; column += 1) {
+        const cell = cells[column];
+        const x = margin + column * columnWidth;
+        page.drawRectangle({
+          x,
+          y: rowTop - rowHeight,
+          width: columnWidth,
+          height: rowHeight,
+          borderColor: gridColor,
+          borderWidth: 0.5,
+        });
+        if (!cell) continue;
+        const font = cell.bold ? fonts.bold : fonts.regular;
+        let baseline = rowTop - padding - fontSize + 1;
+        for (const textLine of cell.lines) {
+          if (textLine) {
+            page.drawText(textLine, {
+              x: x + padding,
+              y: baseline,
+              size: fontSize,
+              font,
+              color: textColor,
+            });
+          }
+          baseline -= lineHeight;
+        }
+      }
+      cursorY -= rowHeight;
+    }
+    cursorY -= 8;
+  };
+
+  for (let index = 0; index < job.blocks.length; index += 1) {
+    assertNotCancelled(job.id);
+    const block = job.blocks[index];
+    if (!block) continue;
+    if (block.type === "paragraph") drawParagraph(block);
+    else drawTable(block);
+    report(
+      onProgress,
+      "Laying out document",
+      index + 1,
+      job.blocks.length,
+    );
+  }
+
+  applyMetadata(output, {
+    ...job.options,
+    title: job.options.baseName,
+  });
+  const file = await saveDocument(
+    output,
+    pdfName(job.options.baseName),
+    output.getPageCount(),
+  );
+  return { outputs: [file] };
+}
+
 async function runJob(
   job: PdfJob,
   onProgress?: (progress: ProgressUpdate) => void,
@@ -734,6 +1075,8 @@ async function runJob(
         );
         return { outputs: [file] };
       }
+      case "docx-to-pdf":
+        return await runDocxToPdf(job, onProgress);
       case "fill-form":
         return await runFillForm(job, onProgress);
       default: {

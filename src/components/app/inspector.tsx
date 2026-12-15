@@ -44,7 +44,7 @@ export function InspectorSheet() {
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
-      <SheetContent className="w-full gap-0 p-0 sm:max-w-sm">
+      <SheetContent className="gap-0 p-0 data-[side=right]:w-full sm:max-w-sm">
         <SheetHeader className="border-b">
           <SheetTitle className="flex items-center gap-2">
             <span

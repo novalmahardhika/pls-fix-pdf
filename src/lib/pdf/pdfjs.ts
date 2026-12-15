@@ -35,10 +35,14 @@ export function cancelRenderJob(jobId: string): void {
   window.setTimeout(() => cancelledRenderJobs.delete(jobId), 30_000);
 }
 
-function assertRenderNotCancelled(jobId: string | undefined): void {
+export function assertRenderNotCancelled(jobId: string | undefined): void {
   if (jobId && cancelledRenderJobs.has(jobId)) {
     throw new Error("cancelled");
   }
+}
+
+export function clearRenderCancellation(jobId: string): void {
+  cancelledRenderJobs.delete(jobId);
 }
 
 async function getPdfjs(): Promise<PdfJsModule> {

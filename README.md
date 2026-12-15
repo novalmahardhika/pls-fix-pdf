@@ -18,8 +18,8 @@ export history are written to `localStorage`.
 | Organize | Drag pages, rotate, duplicate, delete, undo/redo, export |
 | Merge | Combine PDFs and images into one page order |
 | Split | Extract ranges or split every N pages; separate files or a zip |
-| Compress | Optimize metadata/object streams or rasterize pages |
-| Convert | PDF → JPG/PNG (zip or separate) and images → PDF |
+| Compress | Optimize metadata/object streams, rasterize PDF pages, or compress JPG/PNG/WebP images |
+| Convert | PDF → JPG/PNG, images → PDF, PDF → Word (.docx), and Word (.docx) → PDF |
 | Watermark | Text or image stamps with opacity, angle, tiling, page ranges |
 | Page numbers | Custom formats, anchors, starts, skip-first, page ranges |
 | Fill & sign | Fill AcroForm fields, flatten, and stamp drawn/typed signatures |
@@ -100,6 +100,11 @@ pnpm preview
 - Password-protected PDFs are rejected; there is no decryption path.
 - Fill & sign works on one active source document. Reordering or copying pages
   requires flattening the form first.
+- PDF → Word exports selectable text with simplified layout; scanned PDFs need
+  OCR, which isn’t supported.
+- Word → PDF supports `.docx` text, headings, lists, and simple tables with
+  built-in Latin fonts. Legacy `.doc`, embedded images/charts, and complex
+  layouts are not preserved.
 - Signatures exist for the current session only.
 - Very large or complex PDFs depend on browser memory and canvas limits.
 

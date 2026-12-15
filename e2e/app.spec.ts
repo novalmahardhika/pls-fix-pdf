@@ -1,8 +1,8 @@
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 
-import { expect, test, type Page } from "@playwright/test";
-import { unzipSync } from "fflate";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { strFromU8, unzipSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
 
 const FIXTURES = path.join(process.cwd(), "e2e", "fixtures");
@@ -32,6 +32,16 @@ async function readDownloadedPdf(page: Page, buttonName: string | RegExp) {
   const { download, filePath } = await exportPdf(page, buttonName);
   const bytes = await readFile(filePath);
   return { document: await PDFDocument.load(bytes), download };
+}
+
+async function expectInViewport(locator: Locator, width: number) {
+  await expect
+    .poll(async () => {
+      const box = await locator.boundingBox();
+      if (!box) return false;
+      return box.x >= -0.5 && box.x + box.width <= width + 0.5;
+    })
+    .toBe(true);
 }
 
 test.describe("landing and workspace", () => {
@@ -91,6 +101,70 @@ test.describe("landing and workspace", () => {
     await page.getByRole("button", { name: "Rasterize" }).click();
     const rasterized = await readDownloadedPdf(page, "Compress PDF");
     expect(rasterized.document.getPageCount()).toBe(3);
+  });
+
+  test("optimizing a PDF preserves its form fields", async ({ page }) => {
+    await upload(page, ["sample-form.pdf"]);
+    await page.getByRole("button", { name: "Compress", exact: true }).click();
+
+    const { document } = await readDownloadedPdf(page, "Optimize PDF");
+    const fields = document
+      .getForm()
+      .getFields()
+      .map((field) => field.getName())
+      .sort();
+    expect(fields).toEqual(["agree", "color", "fullName"]);
+  });
+
+  test("compresses images into a zip of JPGs", async ({ page }) => {
+    await upload(page, ["image-a.png", "image-b.jpg"]);
+    await page.getByRole("button", { name: "Compress", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Image queue" }),
+    ).toBeVisible();
+
+    const { download, filePath } = await exportPdf(page, "Compress 2 images");
+    expect(download.suggestedFilename()).toContain(".zip");
+    const entries = unzipSync(new Uint8Array(await readFile(filePath)));
+    const names = Object.keys(entries);
+    expect(names).toHaveLength(2);
+    expect(names.every((name) => name.endsWith(".jpg"))).toBe(true);
+    for (const name of names) {
+      const entry = entries[name];
+      expect(entry?.[0]).toBe(0xff);
+      expect(entry?.[1]).toBe(0xd8);
+    }
+  });
+
+  test("converts PDF text to a Word document", async ({ page }) => {
+    await upload(page, ["sample-3p.pdf"]);
+    await page.getByRole("button", { name: "Convert", exact: true }).click();
+    await page.getByRole("tab", { name: /PDF → Word/ }).click();
+
+    const { download, filePath } = await exportPdf(page, "Export Word (.docx)");
+    expect(download.suggestedFilename()).toContain(".docx");
+    const entries = unzipSync(new Uint8Array(await readFile(filePath)));
+    const xml = strFromU8(entries["word/document.xml"] ?? new Uint8Array());
+    expect(xml).toContain("Sample page 1");
+    expect(xml).toContain("Sample page 3");
+    expect(xml).toContain('w:type="page"');
+  });
+
+  test("converts a Word document to PDF", async ({ page }) => {
+    await upload(page, ["sample-word.docx"]);
+    await expect(
+      page.getByRole("heading", { name: "Word queue" }),
+    ).toBeVisible();
+
+    const { download, filePath } = await exportPdf(
+      page,
+      "Convert 1 Word file to PDF",
+    );
+    expect(download.suggestedFilename()).toContain(".pdf");
+    const bytes = await readFile(filePath);
+    const document = await PDFDocument.load(bytes);
+    expect(document.getPageCount()).toBeGreaterThanOrEqual(1);
+    expect(document.getTitle()).toBe("sample-word");
   });
 
   test("converts PDF pages to a zip of images", async ({ page }) => {
@@ -153,5 +227,54 @@ test.describe("landing and workspace", () => {
     expect(form.getTextField("fullName").getText()).toBe("Basel");
     expect(form.getDropdown("color").getSelected()).toEqual(["Green"]);
     expect(form.getCheckBox("agree").isChecked()).toBe(true);
+  });
+});
+
+test.describe("mobile layout", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("keeps the new convert and compress panels usable", async ({ page }) => {
+    await upload(page, ["image-a.png", "sample-word.docx"]);
+    await expect(
+      page.getByRole("heading", { name: "Your files are ready" }),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Compress images" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Image queue" }),
+    ).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Convert", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Word queue" }),
+    ).toBeVisible();
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const dialog = page.getByRole("dialog");
+      await expectInViewport(dialog, width);
+      for (const name of [
+        /PDF → images/,
+        /Images → PDF/,
+        /PDF → Word/,
+        /Word → PDF/,
+      ]) {
+        const tab = page.getByRole("tab", { name });
+        await expect(tab).toBeVisible();
+        await expectInViewport(tab, width);
+      }
+    }
+
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Compress", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Image queue" }),
+    ).toBeVisible();
+    const compressButton = page.getByRole("button", {
+      name: "Compress 1 image",
+    });
+    await expect(compressButton).toBeVisible();
+    await expectInViewport(compressButton, 320);
   });
 });
