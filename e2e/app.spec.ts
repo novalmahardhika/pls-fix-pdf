@@ -44,6 +44,35 @@ async function expectInViewport(locator: Locator, width: number) {
     .toBe(true);
 }
 
+async function expectConvertTabsLayout(page: Page, width: number) {
+  const list = page.getByRole("tablist");
+  await expect(list).toBeVisible();
+  await expect
+    .poll(async () => {
+      const listBox = await list.boundingBox();
+      if (!listBox) return false;
+      if (listBox.x < -0.5 || listBox.x + listBox.width > width + 0.5) {
+        return false;
+      }
+      const tabs = page.getByRole("tab");
+      const count = await tabs.count();
+      for (let index = 0; index < count; index += 1) {
+        const tab = tabs.nth(index);
+        if (!(await tab.isVisible())) continue;
+        const box = await tab.boundingBox();
+        if (!box) return false;
+        const contained =
+          box.x >= listBox.x - 0.5 &&
+          box.x + box.width <= listBox.x + listBox.width + 0.5 &&
+          box.y >= listBox.y - 0.5 &&
+          box.y + box.height <= listBox.y + listBox.height + 0.5;
+        if (!contained) return false;
+      }
+      return true;
+    })
+    .toBe(true);
+}
+
 test.describe("landing and workspace", () => {
   test("opens a PDF, rotates and deletes pages, and exports", async ({
     page,
@@ -139,6 +168,7 @@ test.describe("landing and workspace", () => {
   test("converts PDF text to a Word document", async ({ page }) => {
     await upload(page, ["sample-3p.pdf"]);
     await page.getByRole("button", { name: "Convert", exact: true }).click();
+    await expectConvertTabsLayout(page, 1280);
     await page.getByRole("tab", { name: /PDF → Word/ }).click();
 
     const { download, filePath } = await exportPdf(page, "Export Word (.docx)");
@@ -254,6 +284,7 @@ test.describe("mobile layout", () => {
       await page.setViewportSize({ width, height: 844 });
       const dialog = page.getByRole("dialog");
       await expectInViewport(dialog, width);
+      await expectConvertTabsLayout(page, width);
       for (const name of [
         /PDF → images/,
         /Images → PDF/,

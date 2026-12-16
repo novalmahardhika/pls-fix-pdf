@@ -42,6 +42,8 @@ import { NativeSelectOption } from "@/components/ui/native-select";
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp";
 const DOCX_ACCEPT =
   ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const convertTabClass =
+  "h-auto min-h-8 px-2 py-1.5 text-xs leading-tight whitespace-normal text-center";
 
 export function ConvertPanel({ close }: { close?: () => void }) {
   const [tab, setTab] = useState(() => {
@@ -55,20 +57,20 @@ export function ConvertPanel({ close }: { close?: () => void }) {
 
   return (
     <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
-      <TabsList className="grid h-auto w-full grid-cols-2 gap-1">
-        <TabsTrigger value="to-images" className="h-8 text-xs">
+      <TabsList className="grid h-auto min-h-8 w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto">
+        <TabsTrigger value="to-images" className={convertTabClass}>
           <FileImageIcon aria-hidden="true" />
           PDF → images
         </TabsTrigger>
-        <TabsTrigger value="to-pdf" className="h-8 text-xs">
+        <TabsTrigger value="to-pdf" className={convertTabClass}>
           <ImagesIcon aria-hidden="true" />
           Images → PDF
         </TabsTrigger>
-        <TabsTrigger value="to-word" className="h-8 text-xs">
+        <TabsTrigger value="to-word" className={convertTabClass}>
           <FileTextIcon aria-hidden="true" />
           PDF → Word
         </TabsTrigger>
-        <TabsTrigger value="from-word" className="h-8 text-xs">
+        <TabsTrigger value="from-word" className={convertTabClass}>
           <FileUpIcon aria-hidden="true" />
           Word → PDF
         </TabsTrigger>

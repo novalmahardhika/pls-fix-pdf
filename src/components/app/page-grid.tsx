@@ -110,7 +110,7 @@ export function PageGrid() {
 
   if (pages.length === 0) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center p-6">
         <div className="flex w-full max-w-lg flex-col items-center gap-5 text-center">
           <div className="flex flex-col gap-1.5">
             <h2 className="font-heading text-lg font-semibold tracking-tight">
@@ -169,7 +169,7 @@ export function PageGrid() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 sm:px-5">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="font-medium text-foreground">
