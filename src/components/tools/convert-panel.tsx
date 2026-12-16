@@ -43,7 +43,7 @@ const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp";
 const DOCX_ACCEPT =
   ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const convertTabClass =
-  "group/tab h-8 min-h-0 flex-row gap-1.5 rounded-lg border-0 px-2 text-[11px] font-medium leading-none whitespace-nowrap text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground hover:data-active:bg-card data-active:bg-card data-active:text-foreground data-active:shadow-sm data-active:ring-1 data-active:ring-border/70 dark:data-active:bg-card";
+  "group/tab h-8 min-h-0 flex-row gap-1.5 rounded-xl border-0 bg-muted/45 px-2 text-[11px] font-medium leading-none whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground hover:data-active:bg-card data-active:bg-card data-active:text-foreground data-active:shadow-sm data-active:ring-1 data-active:ring-border/70 dark:bg-muted/35 dark:hover:bg-muted/50 dark:data-active:bg-card";
 const convertTabIconClass =
   "size-3.5 text-muted-foreground transition-colors group-data-active/tab:text-brand";
 
@@ -59,7 +59,7 @@ export function ConvertPanel({ close }: { close?: () => void }) {
 
   return (
     <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
-      <TabsList className="grid h-auto min-h-0 w-full grid-cols-2 gap-1 rounded-xl bg-muted/50 p-1 group-data-horizontal/tabs:h-auto">
+      <TabsList className="grid h-auto min-h-0 w-full grid-cols-2 gap-2 rounded-none bg-transparent p-0 group-data-horizontal/tabs:h-auto">
         <TabsTrigger value="to-images" className={convertTabClass}>
           <FileImageIcon className={convertTabIconClass} aria-hidden="true" />
           PDF → images
