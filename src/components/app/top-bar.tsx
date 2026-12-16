@@ -34,6 +34,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useFileIntake } from "@/hooks/use-file-intake";
+import { pluralize } from "@/lib/format";
 import { exportPdf } from "@/lib/pdf/actions";
 import { destroyAllPdfDocuments } from "@/lib/pdf/pdfjs";
 import { useDocumentsStore } from "@/lib/stores/documents-store";
@@ -81,16 +82,31 @@ export function TopBar() {
   const redo = useDocumentsStore((state) => state.redo);
   const processing = useProcessingStore((state) => state.active);
   const setInspectorOpen = useEditorStore((state) => state.setInspectorOpen);
+  const imageFiles = useIntakeStore((state) => state.files);
+  const wordFiles = useIntakeStore((state) => state.wordFiles);
   const { addFiles } = useFileIntake();
 
   const first = sources[0];
   const extra = sources.length - 1;
-  const title = first?.name ?? "Untitled workspace";
+  const title =
+    first?.name ??
+    wordFiles[0]?.name ??
+    imageFiles[0]?.name ??
+    "Untitled workspace";
+  const subtitle =
+    sources.length > 0
+      ? `${extra > 0 ? `+${extra} more · ` : ""}${pluralize(pages.length, "page")}`
+      : wordFiles.length > 0
+        ? `Word queue · ${pluralize(wordFiles.length, "file")}`
+        : imageFiles.length > 0
+          ? `Image queue · ${pluralize(imageFiles.length, "image")}`
+          : pluralize(pages.length, "page");
 
   const closeWorkspace = () => {
     destroyAllPdfDocuments();
     useDocumentsStore.getState().clearWorkspace();
     useIntakeStore.getState().takeFiles();
+    useIntakeStore.getState().takeWordFiles();
     useEditorStore.getState().setTool("organize");
     useEditorStore.getState().clearSelection();
     toast.info("Workspace closed", {
@@ -117,8 +133,9 @@ export function TopBar() {
           <AlertDialogHeader>
             <AlertDialogTitle>Close this workspace?</AlertDialogTitle>
             <AlertDialogDescription>
-              Open documents, page order, selections, and queued images will be
-              discarded from this tab. Anything you have not exported is lost.
+              Open documents, page order, selections, queued images, and Word
+              files will be discarded from this tab. Anything you have not
+              exported is lost.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -135,8 +152,7 @@ export function TopBar() {
           {title}
         </span>
         <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
-          {extra > 0 ? `+${extra} more · ` : ""}
-          {pages.length} pages
+          {subtitle}
         </span>
       </div>
 
@@ -163,11 +179,11 @@ export function TopBar() {
         <FilePickButton
           variant="outline"
           size="sm"
-          accept="application/pdf,.pdf,image/jpeg,image/png,image/webp"
+          accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           multiple
           onFiles={addFiles}
           disabled={processing}
-          aria-label="Add PDFs or images"
+          aria-label="Add PDFs, images, or Word files"
         >
           <PlusIcon aria-hidden="true" />
           <span className="hidden sm:inline">Add files</span>

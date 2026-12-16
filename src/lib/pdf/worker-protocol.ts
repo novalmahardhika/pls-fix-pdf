@@ -1,3 +1,4 @@
+import type { DocxBlock } from "../office/types";
 import type { PageAnchor } from "./anchors";
 
 export interface SourcePayload {
@@ -28,6 +29,7 @@ export interface PdfOutputPayload {
   bytes: ArrayBuffer;
   pageCount: number;
   size: number;
+  keptOriginal?: boolean;
 }
 
 export interface PdfResult {
@@ -73,6 +75,11 @@ export interface WatermarkOptions {
   tile: boolean;
   tileGap: number;
   targetPages: number[];
+}
+
+export interface DocxToPdfOptions extends ExportOptions {
+  pageSize: "a4" | "letter";
+  margin: number;
 }
 
 export interface PageNumberOptions {
@@ -156,6 +163,12 @@ export type PdfJob =
       pages: PageSpec[];
       signatures: SignaturePlacement[];
       options: ExportOptions;
+    }
+  | {
+      id: string;
+      kind: "docx-to-pdf";
+      blocks: DocxBlock[];
+      options: DocxToPdfOptions;
     }
   | {
       id: string;

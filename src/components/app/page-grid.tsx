@@ -3,7 +3,9 @@
 import { useEffect, useRef, type CSSProperties } from "react";
 import {
   CheckCheckIcon,
+  FileTextIcon,
   ImagesIcon,
+  Minimize2Icon,
   PlusIcon,
   ZoomInIcon,
   ZoomOutIcon,
@@ -46,12 +48,12 @@ function AddPageTile() {
           <PlusIcon className="size-4" aria-hidden="true" />
         </span>
         <span className="text-xs font-medium">Add PDFs</span>
-        <span className="text-[10px] text-muted-foreground">or images</span>
+        <span className="text-[10px] text-muted-foreground">images or Word</span>
       </button>
       <input
         ref={inputRef}
         type="file"
-        accept="application/pdf,.pdf,image/jpeg,image/png,image/webp"
+        accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         multiple
         className="sr-only"
         tabIndex={-1}
@@ -76,8 +78,14 @@ export function PageGrid() {
   const clearSelection = useEditorStore((state) => state.clearSelection);
   const setSelection = useEditorStore((state) => state.setSelection);
   const setTool = useEditorStore((state) => state.setTool);
+  const setInspectorOpen = useEditorStore((state) => state.setInspectorOpen);
   const { addFiles } = useFileIntake();
   const intakeFiles = useIntakeStore((state) => state.files);
+  const wordFiles = useIntakeStore((state) => state.wordFiles);
+  const openTool = (tool: "convert" | "compress") => {
+    setTool(tool);
+    setInspectorOpen(true);
+  };
 
   useEffect(() => {
     const ids = new Set(pages.map((page) => page.id));
@@ -102,26 +110,56 @@ export function PageGrid() {
 
   if (pages.length === 0) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center p-6">
         <div className="flex w-full max-w-lg flex-col items-center gap-5 text-center">
           <div className="flex flex-col gap-1.5">
             <h2 className="font-heading text-lg font-semibold tracking-tight">
-              {intakeFiles.length > 0
-                ? "Your images are ready"
-                : "No pages open yet"}
+              {wordFiles.length > 0 && intakeFiles.length > 0
+                ? "Your files are ready"
+                : wordFiles.length > 0
+                  ? "Your Word files are ready"
+                  : intakeFiles.length > 0
+                    ? "Your images are ready"
+                    : "No pages open yet"}
             </h2>
             <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-              {intakeFiles.length > 0
-                ? "Build a PDF from your image queue, or add an existing PDF to preview and edit its pages."
-                : "Drop a PDF to preview its pages here. Images can be bundled into a fresh PDF too."}
+              {wordFiles.length > 0 && intakeFiles.length > 0
+                ? "Convert your .docx queue, build or compress your images, or add an existing PDF to preview and edit its pages."
+                : wordFiles.length > 0
+                  ? "Convert your .docx queue to PDF, or add an existing PDF to preview and edit its pages."
+                  : intakeFiles.length > 0
+                    ? "Build a PDF from your image queue, compress them, or add an existing PDF to preview and edit its pages."
+                    : "Drop a PDF to preview its pages here. Images and Word documents can be converted too."}
             </p>
           </div>
 
-          {intakeFiles.length > 0 ? (
-            <Button onClick={() => setTool("convert")}>
-              <ImagesIcon aria-hidden="true" />
-              Open image to PDF
-            </Button>
+          {wordFiles.length > 0 || intakeFiles.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {wordFiles.length > 0 ? (
+                <Button onClick={() => openTool("convert")}>
+                  <FileTextIcon aria-hidden="true" />
+                  Open Word to PDF
+                </Button>
+              ) : null}
+              {intakeFiles.length > 0 ? (
+                <Button
+                  variant={wordFiles.length > 0 ? "outline" : "default"}
+                  onClick={() => openTool("convert")}
+                >
+                  <ImagesIcon aria-hidden="true" />
+                  Open image to PDF
+                </Button>
+              ) : null}
+              {intakeFiles.length > 0 ? (
+                <Button
+                  variant="outline"
+                  onClick={() => openTool("compress")}
+                >
+                  <Minimize2Icon aria-hidden="true" />
+                  Compress images
+                </Button>
+              ) : null}
+            </div>
           ) : null}
 
           <Dropzone onFiles={addFiles} compact className="max-w-md bg-background" />
@@ -131,7 +169,7 @@ export function PageGrid() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 sm:px-5">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="font-medium text-foreground">

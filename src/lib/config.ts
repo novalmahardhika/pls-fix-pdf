@@ -10,6 +10,7 @@ export const MAX_PDF_BYTES = MAX_PDF_MB * 1024 * 1024;
 export const WARN_PDF_BYTES = 40 * 1024 * 1024;
 export const MAX_PAGE_COUNT = 5000;
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+export const MAX_WORD_BYTES = 50 * 1024 * 1024;
 
 export const THUMBNAIL_WIDTH = 240;
 export const PREVIEW_WIDTH = 1100;

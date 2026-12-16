@@ -10,6 +10,15 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(digits)} ${units[exponent]}`;
 }
 
+export function formatSizeChange(before: number, after: number): string {
+  if (before <= 0) return formatBytes(after);
+  const delta = after - before;
+  if (delta === 0) return `no change (${formatBytes(after)})`;
+  const percent = Math.round((Math.abs(delta) / before) * 100);
+  const label = percent === 0 ? "<1%" : `${percent}%`;
+  return `${formatBytes(before)} → ${formatBytes(after)} (${delta < 0 ? "-" : "+"}${label})`;
+}
+
 export function formatDateTime(timestamp: number): string {
   return new Intl.DateTimeFormat("en", {
     dateStyle: "medium",

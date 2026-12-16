@@ -49,17 +49,17 @@ export const TOOLS: readonly ToolMeta[] = [
   {
     id: "compress",
     name: "Compress",
-    tagline: "Shrink file size",
+    tagline: "Shrink PDFs and images",
     description:
-      "Strip hidden metadata and optimize structure, or rasterize pages for stronger savings.",
+      "Shrink PDFs with structural optimization or rasterization, and compress JPG, PNG, or WebP images.",
     icon: Minimize2,
   },
   {
     id: "convert",
     name: "Convert",
-    tagline: "PDF ↔ images",
+    tagline: "PDF ↔ images and Word",
     description:
-      "Export pages as JPG or PNG, or turn a stack of images into a tidy PDF.",
+      "Export pages as JPG or PNG, build PDFs from images, and convert between PDF and Word (.docx).",
     icon: FileImage,
   },
   {

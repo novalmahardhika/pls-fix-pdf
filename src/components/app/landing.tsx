@@ -40,7 +40,7 @@ const STEPS = [
   {
     icon: MousePointerClickIcon,
     title: "Drop files",
-    body: "Pick PDFs or images. They are read straight into this tab and rendered with PDF.js.",
+    body: "Pick PDFs, images, or Word files. They are read straight into this tab and processed locally.",
   },
   {
     icon: SlidersHorizontalIcon,
@@ -55,7 +55,7 @@ const STEPS = [
 ] as const;
 
 const PDF_ACCEPT = "application/pdf,.pdf";
-const ANY_ACCEPT = `${PDF_ACCEPT},image/jpeg,image/png,image/webp`;
+const ANY_ACCEPT = `${PDF_ACCEPT},image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document`;
 
 export function Landing() {
   const { addFiles } = useFileIntake();
@@ -75,6 +75,8 @@ export function Landing() {
     if (result.pdfCount > 0) {
       setTool(pendingTool.current);
     } else if (result.imageCount > 0) {
+      setTool(pendingTool.current === "compress" ? "compress" : "convert");
+    } else if (result.wordCount > 0) {
       setTool("convert");
     }
     setPickingTool(null);
@@ -139,8 +141,8 @@ export function Landing() {
               </h1>
               <p className="mx-auto max-w-2xl text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">
                 Merge, organize, split, compress, convert, watermark, number,
-                fill, and sign PDFs — all inside your browser. Your files never
-                leave this tab.
+                fill, and sign PDFs. Compress images and convert PDF ↔ Word
+                too — all inside your browser. Your files never leave this tab.
               </p>
             </div>
 

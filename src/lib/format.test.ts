@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   formatBytes,
+  formatSizeChange,
   pluralize,
   sanitizeFileName,
   uniqueFileName,
@@ -18,6 +19,21 @@ describe("formatBytes", () => {
     expect(formatBytes(1024)).toBe("1.0 KB");
     expect(formatBytes(10 * 1024)).toBe("10 KB");
     expect(formatBytes(1024 * 1024)).toBe("1.0 MB");
+  });
+});
+
+describe("formatSizeChange", () => {
+  it("shows the savings percentage", () => {
+    expect(formatSizeChange(1000, 750)).toBe("1000 B → 750 B (-25%)");
+  });
+
+  it("shows growth with a plus sign", () => {
+    expect(formatSizeChange(1000, 1500)).toBe("1000 B → 1.5 KB (+50%)");
+  });
+
+  it("handles no change and a zero original", () => {
+    expect(formatSizeChange(1000, 1000)).toBe("no change (1000 B)");
+    expect(formatSizeChange(0, 512)).toBe("512 B");
   });
 });
 

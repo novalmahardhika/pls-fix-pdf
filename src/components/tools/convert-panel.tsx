@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import {
   FileImageIcon,
+  FileTextIcon,
+  FileUpIcon,
   ImagesIcon,
   PlusIcon,
   Trash2Icon,
@@ -24,7 +26,12 @@ import { BaseNameField, PageCountHint } from "./shared";
 import { useBaseName } from "@/hooks/use-base-name";
 import { useFileIntake } from "@/hooks/use-file-intake";
 import { formatBytes, pluralize, sanitizeFileName } from "@/lib/format";
-import { convertPdfToImages, imagesToPdf } from "@/lib/pdf/actions";
+import {
+  convertPdfToImages,
+  convertPdfToWord,
+  imagesToPdf,
+  wordToPdf,
+} from "@/lib/pdf/actions";
 import { useDocumentsStore } from "@/lib/stores/documents-store";
 import { useEditorStore } from "@/lib/stores/editor-store";
 import { useIntakeStore } from "@/lib/stores/intake-store";
@@ -33,11 +40,18 @@ import { useProcessingStore } from "@/lib/stores/processing-store";
 import { NativeSelectOption } from "@/components/ui/native-select";
 
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp";
+const DOCX_ACCEPT =
+  ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const convertTabClass =
+  "group/tab h-8 min-h-0 flex-row gap-1.5 rounded-xl border-0 bg-muted/45 px-2 text-[11px] font-medium leading-none whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground hover:data-active:bg-card data-active:bg-card data-active:text-foreground data-active:shadow-sm data-active:ring-1 data-active:ring-border/70 dark:bg-muted/35 dark:hover:bg-muted/50 dark:data-active:bg-card";
+const convertTabIconClass =
+  "size-3.5 text-muted-foreground transition-colors group-data-active/tab:text-brand";
 
 export function ConvertPanel({ close }: { close?: () => void }) {
   const [tab, setTab] = useState(() => {
     const documents = useDocumentsStore.getState();
     const intake = useIntakeStore.getState();
+    if (intake.wordFiles.length > 0) return "from-word";
     return documents.pages.length === 0 && intake.files.length > 0
       ? "to-pdf"
       : "to-images";
@@ -45,14 +59,22 @@ export function ConvertPanel({ close }: { close?: () => void }) {
 
   return (
     <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
-      <TabsList className="w-full">
-        <TabsTrigger value="to-images">
-          <FileImageIcon aria-hidden="true" />
+      <TabsList className="grid h-auto min-h-0 w-full grid-cols-2 gap-2 rounded-none bg-transparent p-0 group-data-horizontal/tabs:h-auto">
+        <TabsTrigger value="to-images" className={convertTabClass}>
+          <FileImageIcon className={convertTabIconClass} aria-hidden="true" />
           PDF → images
         </TabsTrigger>
-        <TabsTrigger value="to-pdf">
-          <ImagesIcon aria-hidden="true" />
+        <TabsTrigger value="to-pdf" className={convertTabClass}>
+          <ImagesIcon className={convertTabIconClass} aria-hidden="true" />
           Images → PDF
+        </TabsTrigger>
+        <TabsTrigger value="to-word" className={convertTabClass}>
+          <FileTextIcon className={convertTabIconClass} aria-hidden="true" />
+          PDF → Word
+        </TabsTrigger>
+        <TabsTrigger value="from-word" className={convertTabClass}>
+          <FileUpIcon className={convertTabIconClass} aria-hidden="true" />
+          Word → PDF
         </TabsTrigger>
       </TabsList>
       <TabsContent value="to-images" className="pt-4">
@@ -60,6 +82,12 @@ export function ConvertPanel({ close }: { close?: () => void }) {
       </TabsContent>
       <TabsContent value="to-pdf" className="pt-4">
         <ImagesToPdf close={close} />
+      </TabsContent>
+      <TabsContent value="to-word" className="pt-4">
+        <PdfToWord close={close} />
+      </TabsContent>
+      <TabsContent value="from-word" className="pt-4">
+        <WordToPdf close={close} />
       </TabsContent>
     </Tabs>
   );
@@ -232,7 +260,7 @@ function ImagesToPdf({ close }: { close?: () => void }) {
                     type="button"
                     aria-label={`Remove ${file.name}`}
                     onClick={() => removeAt(index)}
-                    className="absolute top-1 right-1 grid size-5 place-items-center rounded-full bg-background/90 text-muted-foreground shadow-sm transition-colors hover:text-destructive"
+                    className="absolute top-1 right-1 grid size-5 place-items-center rounded-full bg-background/90 text-muted-foreground shadow-sm transition-colors outline-none hover:text-destructive focus-visible:ring-3 focus-visible:ring-ring/50"
                   >
                     <XIcon className="size-3" aria-hidden="true" />
                   </button>
@@ -252,7 +280,7 @@ function ImagesToPdf({ close }: { close?: () => void }) {
                 Add
               </FilePickButton>
             </div>
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
               <span>
                 {pluralize(files.length, "image")} · {formatBytes(totalSize)}
               </span>
@@ -326,6 +354,201 @@ function ImagesToPdf({ close }: { close?: () => void }) {
         </Button>
         <PageCountHint>
           {files.length > 0 ? `${intakeSizeHint(files.length, totalSize)}` : "Add images to continue."}
+        </PageCountHint>
+      </PanelSection>
+    </div>
+  );
+}
+
+function PdfToWord({ close }: { close?: () => void }) {
+  const pages = useDocumentsStore((state) => state.pages);
+  const processing = useProcessingStore((state) => state.active);
+  const [baseName, setBaseName] = useBaseName();
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PanelSection
+        title="Word document"
+        description="Extract selectable text from the PDF pages in their current order."
+      >
+        <InlineNote tone="warning">
+          Text-based export with simplified layout. Columns, images, and exact
+          positioning are not preserved. Scanned pages need OCR, which is not
+          supported.
+        </InlineNote>
+        <PageCountHint>
+          {pages.length > 0
+            ? `${pluralize(pages.length, "page")} will be exported to a .docx file.`
+            : "Add a PDF to convert."}
+        </PageCountHint>
+      </PanelSection>
+
+      <PanelSection title="Output">
+        <BaseNameField value={baseName} onChange={setBaseName} suffix=".docx" />
+        <Button
+          className="w-full"
+          disabled={pages.length === 0 || processing}
+          onClick={() => {
+            close?.();
+            void convertPdfToWord({ baseName: baseName.trim() || undefined });
+          }}
+        >
+          <FileTextIcon aria-hidden="true" />
+          Export Word (.docx)
+        </Button>
+      </PanelSection>
+    </div>
+  );
+}
+
+function WordToPdf({ close }: { close?: () => void }) {
+  const files = useIntakeStore((state) => state.wordFiles);
+  const removeWordAt = useIntakeStore((state) => state.removeWordAt);
+  const clearWordFiles = useIntakeStore((state) => state.clearWordFiles);
+  const { addFiles } = useFileIntake();
+  const processing = useProcessingStore((state) => state.active);
+  const [pageSize, setPageSize] = useState<"a4" | "letter">("a4");
+  const [margin, setMargin] = useState(48);
+
+  const totalSize = useMemo(
+    () => files.reduce((total, file) => total + file.size, 0),
+    [files],
+  );
+  const onPicked = (picked: File[]) => {
+    void addFiles(picked);
+  };
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PanelSection
+        title="Word queue"
+        description="Each .docx file becomes its own PDF. Multiple files are bundled in a zip."
+      >
+        {files.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed p-5 text-center">
+            <span className="grid size-9 place-items-center rounded-full bg-brand-muted text-brand">
+              <FileTextIcon className="size-4" aria-hidden="true" />
+            </span>
+            <p className="text-xs text-muted-foreground">
+              Add .docx documents to convert to PDF.
+            </p>
+            <FilePickButton
+              variant="outline"
+              size="sm"
+              accept={DOCX_ACCEPT}
+              multiple
+              onFiles={onPicked}
+            >
+              <PlusIcon aria-hidden="true" />
+              Choose Word files
+            </FilePickButton>
+          </div>
+        ) : (
+          <>
+            <ul className="flex flex-col gap-2">
+              {files.map((file, index) => (
+                <li
+                  key={`${file.name}-${file.lastModified}-${index}`}
+                  className="flex items-center gap-2 rounded-lg border bg-muted/30 px-2.5 py-2"
+                >
+                  <FileTextIcon
+                    className="size-4 shrink-0 text-brand"
+                    aria-hidden="true"
+                  />
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-xs font-medium">
+                      {file.name}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">
+                      {formatBytes(file.size)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${file.name}`}
+                    onClick={() => removeWordAt(index)}
+                    className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-destructive focus-visible:ring-3 focus-visible:ring-ring/50"
+                  >
+                    <XIcon className="size-3.5" aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+              <span>
+                {pluralize(files.length, "Word file")} · {formatBytes(totalSize)}
+              </span>
+              <div className="flex items-center gap-1">
+                <FilePickButton
+                  variant="ghost"
+                  size="xs"
+                  accept={DOCX_ACCEPT}
+                  multiple
+                  onFiles={onPicked}
+                >
+                  <PlusIcon aria-hidden="true" />
+                  Add
+                </FilePickButton>
+                <Button variant="ghost" size="xs" onClick={clearWordFiles}>
+                  <Trash2Icon aria-hidden="true" />
+                  Clear
+                </Button>
+              </div>
+            </div>
+          </>
+        )}
+      </PanelSection>
+
+      <PanelSection title="Page layout">
+        <SelectField
+          label="Page size"
+          value={pageSize}
+          onChange={(value) =>
+            setPageSize(value === "letter" ? "letter" : "a4")
+          }
+        >
+          <NativeSelectOption value="a4">A4 · 210 × 297 mm</NativeSelectOption>
+          <NativeSelectOption value="letter">
+            US Letter · 8.5 × 11 in
+          </NativeSelectOption>
+        </SelectField>
+        <RangeField
+          label="Page margin"
+          value={margin}
+          min={18}
+          max={90}
+          step={6}
+          format={(value) => `${Math.round((value / 72) * 25.4)} mm`}
+          onValueChange={setMargin}
+        />
+        <InlineNote tone="warning">
+          Supports .docx paragraphs, headings, lists, and simple tables using
+          built-in fonts (Latin text). Legacy .doc, embedded images, charts,
+          and complex layouts are not preserved.
+        </InlineNote>
+      </PanelSection>
+
+      <PanelSection title="Output">
+        <Button
+          className="w-full"
+          disabled={files.length === 0 || processing}
+          onClick={async () => {
+            const ok = await wordToPdf({ files, pageSize, margin });
+            if (ok) {
+              clearWordFiles();
+              close?.();
+            }
+          }}
+        >
+          <FileTextIcon aria-hidden="true" />
+          {files.length > 0
+            ? `Convert ${pluralize(files.length, "Word file")} to PDF`
+            : "Convert to PDF"}
+        </Button>
+        <PageCountHint>
+          {files.length > 0
+            ? `${pluralize(files.length, "document")} queued · ${formatBytes(totalSize)}`
+            : "Add .docx files to continue."}
         </PageCountHint>
       </PanelSection>
     </div>

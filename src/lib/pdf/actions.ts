@@ -2,11 +2,20 @@
 
 import { toast } from "sonner";
 
-import { sanitizeFileName } from "@/lib/format";
-import { formatBytes, pluralize } from "@/lib/format";
+import { formatBytes, formatSizeChange, pluralize, sanitizeFileName } from "@/lib/format";
 import { downloadBytes, downloadZip } from "@/lib/download";
-import { normalizeImageFile } from "@/lib/images";
-import { rasterizeWorkspacePages, renderPagesToImages } from "@/lib/pdf/pdfjs";
+import { compressImageFile, normalizeImageFile } from "@/lib/images";
+import { parseDocx } from "@/lib/office/docx-reader";
+import { buildDocx } from "@/lib/office/docx-writer";
+import { extractWorkspaceTextLines } from "@/lib/office/pdf-extract";
+import { DOCX_MIME } from "@/lib/office/types";
+import {
+  assertRenderNotCancelled,
+  clearRenderCancellation,
+  rasterizeWorkspacePages,
+  renderPagesToImages,
+} from "@/lib/pdf/pdfjs";
+import { isUntouchedSingleSource, shouldKeepOriginal } from "@/lib/pdf/optimize";
 import { parsePageSelection } from "@/lib/pdf/ranges";
 import type { PageAnchor } from "@/lib/pdf/anchors";
 import type { FormValue, SourceDocument, ToolId, WorkspacePage } from "@/lib/pdf/types";
@@ -25,6 +34,7 @@ import { AppError, isCancelled, toAppError } from "@/lib/errors";
 import { createId } from "@/lib/id";
 import { useActivityStore } from "@/lib/stores/activity-store";
 import { useDocumentsStore } from "@/lib/stores/documents-store";
+import { useIntakeStore } from "@/lib/stores/intake-store";
 import { useProcessingStore } from "@/lib/stores/processing-store";
 import type { SignatureAsset } from "@/lib/pdf/types";
 
@@ -82,6 +92,8 @@ function jobTotal(job: PdfJob): number {
       return job.pages.length;
     case "assemble-raster":
       return job.pages.length;
+    case "docx-to-pdf":
+      return job.blocks.length;
     case "fill-form":
       return job.pages.length;
     default:
@@ -108,6 +120,9 @@ interface DeliverOptions {
   action: string;
   mode?: "zip" | "separate";
   zipName?: string;
+  originalSize?: number;
+  keptOriginal?: boolean;
+  mime?: string;
 }
 
 function deliver(
@@ -130,7 +145,7 @@ function deliver(
     );
   } else {
     for (const output of outputs) {
-      downloadBytes(output.bytes, output.fileName);
+      downloadBytes(output.bytes, output.fileName, options.mime);
     }
   }
 
@@ -155,8 +170,14 @@ function deliver(
     size,
   });
 
+  const sizeText = options.keptOriginal
+    ? `kept original (${formatBytes(size)})`
+    : options.originalSize !== undefined
+      ? formatSizeChange(options.originalSize, size)
+      : formatBytes(size);
+
   toast.success(`${options.action} ready`, {
-    description: `${pluralize(pageCount, "page")} · ${formatBytes(size)}`,
+    description: `${pluralize(pageCount, "page")} · ${sizeText}`,
   });
 
   return outputs;
@@ -254,6 +275,11 @@ export async function optimizePdf(options: {
     const baseName = sanitizeFileName(
       options.baseName ?? defaultBaseName(sources),
     );
+    const originalSize = sources.reduce(
+      (total, source) => total + source.size,
+      0,
+    );
+    const keepIfLarger = options.keepIfLarger ?? true;
 
     if (options.mode === "optimize") {
       const job: PdfJob = {
@@ -263,7 +289,7 @@ export async function optimizePdf(options: {
         pages: pages.map(toPageSpec),
         options: {
           baseName,
-          keepIfLarger: options.keepIfLarger ?? true,
+          keepIfLarger,
         },
       };
       const result = await execute(job, "Optimizing PDF");
@@ -271,6 +297,8 @@ export async function optimizePdf(options: {
         baseName,
         tool: "compress",
         action: "Optimized PDF",
+        originalSize,
+        keptOriginal: result.outputs[0]?.keptOriginal === true,
       });
       return;
     }
@@ -295,10 +323,41 @@ export async function optimizePdf(options: {
         },
         (progress) => useProcessingStore.getState().update(progress),
       );
-      deliver(result.outputs, {
+      const untouched = isUntouchedSingleSource(
+        sources,
+        pages,
+        (page) => page.sourceIndex,
+      );
+      const first = result.outputs[0];
+      let outputs = result.outputs;
+      let keptOriginal = false;
+      if (
+        untouched &&
+        first &&
+        outputs.length === 1 &&
+        shouldKeepOriginal({
+          keepIfLarger,
+          originalBytes: untouched.bytes.byteLength,
+          outputBytes: first.size,
+        })
+      ) {
+        outputs = [
+          {
+            fileName: first.fileName,
+            bytes: copyBuffer(untouched.bytes),
+            pageCount: untouched.pageCount,
+            size: untouched.bytes.byteLength,
+            keptOriginal: true,
+          },
+        ];
+        keptOriginal = true;
+      }
+      deliver(outputs, {
         baseName,
         tool: "compress",
         action: "Compressed PDF",
+        originalSize,
+        keptOriginal,
       });
     } finally {
       useProcessingStore.getState().finish();
@@ -374,6 +433,268 @@ export async function imagesToPdf(options: {
     reportError(error);
     return false;
   } finally {
+    useProcessingStore.getState().finish();
+  }
+}
+
+export async function compressImages(options: {
+  quality: number;
+  maxDimension: number | null;
+  keepIfLarger: boolean;
+  mode: "zip" | "separate";
+}): Promise<boolean> {
+  const jobId = createId();
+  try {
+    const files = useIntakeStore.getState().files;
+    if (files.length === 0) {
+      throw new AppError("empty", "Add a JPG, PNG, or WebP image first.");
+    }
+    useProcessingStore
+      .getState()
+      .start(jobId, "Compressing images", files.length);
+
+    const originalSize = files.reduce((total, file) => total + file.size, 0);
+    const results: Array<{
+      fileName: string;
+      bytes: ArrayBuffer;
+      size: number;
+      keptOriginal: boolean;
+    }> = [];
+
+    for (let index = 0; index < files.length; index += 1) {
+      assertRenderNotCancelled(jobId);
+      const file = files[index];
+      if (!file) continue;
+      const result = await compressImageFile(file, {
+        quality: options.quality,
+        maxDimension: options.maxDimension,
+        keepIfLarger: options.keepIfLarger,
+      });
+      results.push(result);
+      useProcessingStore.getState().update({
+        phase: "Compressing images",
+        completed: index + 1,
+        total: files.length,
+      });
+    }
+
+    if (results.length === 0) {
+      throw new AppError("unknown", "No images were compressed.");
+    }
+
+    const firstFile = files[0];
+    const firstResult = results[0];
+    const baseName = sanitizeFileName(
+      (firstFile?.name ?? "images").replace(/\.[^.]+$/, ""),
+    );
+    const zipName = `${baseName}-compressed.zip`;
+    const totalSize = results.reduce((total, item) => total + item.size, 0);
+
+    if (options.mode === "zip" && results.length > 1) {
+      downloadZip(
+        results.map((item) => ({
+          fileName: item.fileName,
+          bytes: item.bytes,
+        })),
+        zipName,
+      );
+    } else {
+      for (const item of results) {
+        downloadBytes(item.bytes, item.fileName, "image/jpeg");
+      }
+    }
+
+    const fileName =
+      results.length === 1 && firstResult
+        ? firstResult.fileName
+        : options.mode === "zip"
+          ? zipName
+          : `${results.length} files`;
+
+    useActivityStore.getState().record({
+      fileName,
+      tool: "compress",
+      action: "Compressed images",
+      pageCount: results.length,
+      size: totalSize,
+    });
+
+    const keptOriginal =
+      results.length === 1 && firstResult?.keptOriginal === true;
+    const sizeText = keptOriginal
+      ? `kept original (${formatBytes(totalSize)})`
+      : formatSizeChange(originalSize, totalSize);
+    toast.success("Compressed images ready", {
+      description: `${pluralize(results.length, "image")} · ${sizeText}`,
+    });
+    return true;
+  } catch (error) {
+    reportError(error);
+    return false;
+  } finally {
+    clearRenderCancellation(jobId);
+    useProcessingStore.getState().finish();
+  }
+}
+
+export async function convertPdfToWord(options?: {
+  baseName?: string;
+}): Promise<void> {
+  const jobId = createId();
+  try {
+    const { sources, pages } = requireWorkspace();
+    const baseName = sanitizeFileName(
+      options?.baseName ?? defaultBaseName(sources),
+    );
+    useProcessingStore.getState().start(jobId, "Extracting text", pages.length);
+    try {
+      const pageLines = await extractWorkspaceTextLines(sources, pages, {
+        jobId,
+        onProgress: (progress) =>
+          useProcessingStore.getState().update(progress),
+      });
+      if (!pageLines.some((lines) => lines.length > 0)) {
+        throw new AppError(
+          "empty",
+          "No selectable text found. Scanned PDFs need OCR, which isn't supported.",
+        );
+      }
+      assertRenderNotCancelled(jobId);
+      const docxBytes = buildDocx(
+        pageLines.map((lines) =>
+          lines.map((line) => ({
+            text: line.text,
+            fontSizeHalfPoints: Math.max(
+              8,
+              Math.min(144, Math.round(line.fontSizePt * 2)),
+            ),
+          })),
+        ),
+      );
+      deliver(
+        [
+          {
+            fileName: `${baseName}.docx`,
+            bytes: copyBuffer(docxBytes),
+            pageCount: pages.length,
+            size: docxBytes.byteLength,
+          },
+        ],
+        {
+          baseName,
+          tool: "convert",
+          action: "Word document",
+          mime: DOCX_MIME,
+        },
+      );
+    } finally {
+      clearRenderCancellation(jobId);
+      useProcessingStore.getState().finish();
+    }
+  } catch (error) {
+    reportError(error);
+  }
+}
+
+export async function wordToPdf(options: {
+  files: File[];
+  pageSize: "a4" | "letter";
+  margin: number;
+}): Promise<boolean> {
+  const jobId = createId();
+  try {
+    if (options.files.length === 0) {
+      throw new AppError("empty", "Add a .docx file first.");
+    }
+    useProcessingStore
+      .getState()
+      .start(jobId, "Reading Word documents", options.files.length);
+
+    const outputs: PdfOutputPayload[] = [];
+    const failures: unknown[] = [];
+    let completed = 0;
+
+    for (const file of options.files) {
+      assertRenderNotCancelled(jobId);
+      try {
+        const baseName =
+          sanitizeFileName(file.name.replace(/\.docx$/i, "")) || "document";
+        useProcessingStore.getState().update({
+          phase: `Reading ${file.name}`,
+          completed,
+          total: options.files.length,
+        });
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let blocks;
+        try {
+          blocks = parseDocx(bytes);
+        } catch (error) {
+          throw new AppError(
+            "corrupt",
+            error instanceof Error
+              ? error.message
+              : "That file is not a valid .docx document.",
+            { cause: error },
+          );
+        }
+        assertRenderNotCancelled(jobId);
+        const result = await runPdfJob(
+          {
+            id: jobId,
+            kind: "docx-to-pdf",
+            blocks,
+            options: {
+              baseName,
+              pageSize: options.pageSize,
+              margin: options.margin,
+              title: baseName,
+            },
+          },
+          (progress) => useProcessingStore.getState().update(progress),
+        );
+        const output = result.outputs[0];
+        if (output) outputs.push(output);
+        completed += 1;
+        useProcessingStore.getState().update({
+          phase: "Converting Word documents",
+          completed,
+          total: options.files.length,
+        });
+      } catch (error) {
+        if (isCancelled(error)) throw error;
+        failures.push(error);
+        completed += 1;
+      }
+    }
+
+    if (outputs.length === 0) {
+      throw failures[0] ?? new AppError("unknown", "No output was produced.");
+    }
+
+    const firstName = (options.files[0]?.name ?? "word").replace(
+      /\.docx$/i,
+      "",
+    );
+    const baseName = sanitizeFileName(firstName) || "word";
+    deliver(outputs, {
+      baseName,
+      tool: "convert",
+      action: "Word to PDF",
+      mode: outputs.length > 1 ? "zip" : "separate",
+      zipName: `${baseName}-word-pdfs.zip`,
+    });
+
+    if (failures.length > 0) {
+      toast.warning(`${pluralize(failures.length, "file")} skipped`, {
+        description: toAppError(failures[0]).message,
+      });
+    }
+    return true;
+  } catch (error) {
+    reportError(error);
+    return false;
+  } finally {
+    clearRenderCancellation(jobId);
     useProcessingStore.getState().finish();
   }
 }
