@@ -78,6 +78,7 @@ Dropzone / FilePickButton
 | Active tool, selection, zoom, view mode, inspector | `useEditorStore` | No |
 | Image intake queue | `useIntakeStore` | No |
 | Session signatures | `useSignaturesStore` | No |
+| Session signature placements | `useSigningStore` | No |
 | Job progress | `useProcessingStore` | No |
 | Preferences | `usePreferencesStore` | Yes (`pfd:v1:preferences`) |
 | Export history | `useActivityStore` | Yes (`pfd:v1:activity`) |

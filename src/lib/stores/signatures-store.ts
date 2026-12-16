@@ -3,6 +3,7 @@
 import { create } from "zustand";
 
 import type { SignatureAsset } from "@/lib/pdf/types";
+import { useSigningStore } from "@/lib/stores/signing-store";
 
 interface SignaturesState {
   signatures: SignatureAsset[];
@@ -15,9 +16,14 @@ export const useSignaturesStore = create<SignaturesState>()((set) => ({
   signatures: [],
   addSignature: (signature) =>
     set((state) => ({ signatures: [signature, ...state.signatures] })),
-  removeSignature: (id) =>
+  removeSignature: (id) => {
     set((state) => ({
       signatures: state.signatures.filter((signature) => signature.id !== id),
-    })),
-  clearSignatures: () => set({ signatures: [] }),
+    }));
+    useSigningStore.getState().removePlacementsForSignature(id);
+  },
+  clearSignatures: () => {
+    set({ signatures: [] });
+    useSigningStore.getState().clearPlacements();
+  },
 }));

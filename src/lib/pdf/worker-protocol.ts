@@ -96,9 +96,12 @@ export interface PageNumberOptions {
 export interface SignaturePlacement {
   pageIndex: number;
   image: ImagePayload;
+  /** Signature centre as a fraction of the displayed page width (0..1). */
+  xRatio: number;
+  /** Signature centre as a fraction of the displayed page height (0..1). */
+  yRatio: number;
+  /** Signature width as a fraction of the displayed page width. */
   widthRatio: number;
-  anchor: PageAnchor;
-  margin: number;
   opacity: number;
 }
 

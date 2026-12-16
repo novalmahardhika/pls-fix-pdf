@@ -14,8 +14,8 @@ Allowed in `localStorage`:
 
 Never persisted:
 
-- PDF bytes, image bytes, form values, signatures, page previews, object URLs,
-  file handles, or workspace page order.
+- PDF bytes, image bytes, form values, signatures and signature placements,
+  page previews, object URLs, file handles, or workspace page order.
 
 Forbidden in the codebase: API routes, route handlers, server actions,
 databases, IndexedDB, `fetch`/XHR for user files, upload widgets, analytics, and
@@ -29,6 +29,7 @@ third-party scripts. If a change seems to need a server, the design is wrong.
 | `editor-store` | Tool, selection, last selected, zoom, view mode, inspector | No |
 | `intake-store` | Image queue (`File[]`) | No |
 | `signatures-store` | Session signature assets | No |
+| `signing-store` | Session signature placements (normalized coordinates) | No |
 | `processing-store` | Active job, label, completed/total | No |
 | `preferences-store` | Tool defaults | Yes |
 | `activity-store` | Last 20 exports | Yes |

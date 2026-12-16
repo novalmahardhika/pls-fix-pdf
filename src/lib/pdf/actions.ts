@@ -896,9 +896,9 @@ export async function pageNumbersPdf(input: PageNumberInput): Promise<void> {
 export interface SignatureRequest {
   pageId: string;
   signature: SignatureAsset;
+  xRatio: number;
+  yRatio: number;
   widthRatio: number;
-  anchor: PageAnchor;
-  margin: number;
   opacity: number;
 }
 
@@ -923,9 +923,9 @@ export async function signPdf(options: {
         {
           pageIndex: index,
           image: signatureToImage(request.signature),
+          xRatio: request.xRatio,
+          yRatio: request.yRatio,
           widthRatio: request.widthRatio,
-          anchor: request.anchor,
-          margin: request.margin,
           opacity: request.opacity,
         },
       ];
