@@ -43,7 +43,9 @@ const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp";
 const DOCX_ACCEPT =
   ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const convertTabClass =
-  "h-auto min-h-8 px-2 py-1.5 text-xs leading-tight whitespace-normal text-center";
+  "group/tab h-auto min-h-0 flex-col gap-1.5 rounded-xl border border-transparent px-2 py-2 text-[11px] font-medium leading-tight whitespace-normal text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground data-active:border-border data-active:bg-card data-active:text-foreground data-active:shadow-sm hover:data-active:bg-card dark:data-active:border-border dark:data-active:bg-card";
+const convertTabIconClass =
+  "grid size-7 place-items-center rounded-lg bg-background/70 text-muted-foreground ring-1 ring-border/60 transition-colors group-data-active/tab:bg-brand-muted group-data-active/tab:text-brand group-data-active/tab:ring-brand/20";
 
 export function ConvertPanel({ close }: { close?: () => void }) {
   const [tab, setTab] = useState(() => {
@@ -57,21 +59,29 @@ export function ConvertPanel({ close }: { close?: () => void }) {
 
   return (
     <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
-      <TabsList className="grid h-auto min-h-8 w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto">
+      <TabsList className="grid h-auto min-h-0 w-full grid-cols-2 gap-1.5 rounded-2xl border border-border/70 bg-muted/40 p-1.5 group-data-horizontal/tabs:h-auto">
         <TabsTrigger value="to-images" className={convertTabClass}>
-          <FileImageIcon aria-hidden="true" />
+          <span className={convertTabIconClass}>
+            <FileImageIcon className="size-4" aria-hidden="true" />
+          </span>
           PDF → images
         </TabsTrigger>
         <TabsTrigger value="to-pdf" className={convertTabClass}>
-          <ImagesIcon aria-hidden="true" />
+          <span className={convertTabIconClass}>
+            <ImagesIcon className="size-4" aria-hidden="true" />
+          </span>
           Images → PDF
         </TabsTrigger>
         <TabsTrigger value="to-word" className={convertTabClass}>
-          <FileTextIcon aria-hidden="true" />
+          <span className={convertTabIconClass}>
+            <FileTextIcon className="size-4" aria-hidden="true" />
+          </span>
           PDF → Word
         </TabsTrigger>
         <TabsTrigger value="from-word" className={convertTabClass}>
-          <FileUpIcon aria-hidden="true" />
+          <span className={convertTabIconClass}>
+            <FileUpIcon className="size-4" aria-hidden="true" />
+          </span>
           Word → PDF
         </TabsTrigger>
       </TabsList>
