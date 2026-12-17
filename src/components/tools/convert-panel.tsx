@@ -175,7 +175,11 @@ function PdfToImages({ close }: { close?: () => void }) {
       </PanelSection>
 
       <PanelSection title="Output">
-        <BaseNameField value={baseName} onChange={setBaseName} />
+        <BaseNameField
+          value={baseName}
+          onChange={setBaseName}
+          suffix={pack === "zip" ? ".zip" : `.${format}`}
+        />
         <Button
           className="w-full"
           disabled={!canRun || processing}

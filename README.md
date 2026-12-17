@@ -11,6 +11,12 @@ watermark, number, fill, and sign PDFs — all inside your browser.
 third-party script. PDF bytes stay in memory; only preferences and a capped
 export history are written to `localStorage`.
 
+## Preview
+
+| Desktop | Mobile |
+| --- | --- |
+| <img src="docs/preview/desktop.png" alt="Pls Fix PDF desktop workspace showing five pages and the Convert panel" width="720" /> | <img src="docs/preview/mobile.png" alt="Pls Fix PDF mobile workspace showing the Convert panel" width="240" /> |
+
 ## Features
 
 | Tool | What it does |
