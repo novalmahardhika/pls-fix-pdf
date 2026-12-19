@@ -38,7 +38,10 @@ export function BackgroundStage() {
   useBackgroundDecode();
   const { activeFile, source, error, loading } = useBackgroundSourceState();
   const pendingCount = useBackgroundStore(
-    (state) => state.pendingStrokes.length,
+    (state) => state.pendingSelections.length,
+  );
+  const draftPointCount = useBackgroundStore(
+    (state) => state.draftPolygon.length,
   );
   const editCount = useBackgroundStore((state) => state.edits.length);
   const pages = useDocumentsStore((state) => state.pages.length);
@@ -91,8 +94,9 @@ export function BackgroundStage() {
             </h2>
             <p className="text-sm leading-relaxed text-muted-foreground">
               Choose a PNG, JPG, or WebP image. Automatic removal runs locally,
-              then drag on the large preview to select areas to remove or
-              restore. Nothing is uploaded.
+              then drag with the brush or click polygon lasso points on the
+              large preview to select areas to remove or restore. Nothing is
+              uploaded.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2">
@@ -162,11 +166,15 @@ export function BackgroundStage() {
   }
 
   const statusText =
-    pendingCount > 0
-      ? `${pluralize(pendingCount, "stroke")} selected — apply Remove or Restore in the panel`
-      : editCount > 0
-        ? `${pluralize(editCount, "manual edit")} applied`
-        : "Drag on the image to select areas. Nothing changes until you apply.";
+    draftPointCount > 0
+      ? draftPointCount >= 3
+        ? `${pluralize(draftPointCount, "polygon point")} placed — close or cancel the lasso in the panel`
+        : `${pluralize(draftPointCount, "polygon point")} placed — add more points on the image`
+      : pendingCount > 0
+        ? `${pluralize(pendingCount, "selection")} ready — apply Remove or Restore in the panel`
+        : editCount > 0
+          ? `${pluralize(editCount, "manual edit")} applied`
+          : "Drag to brush or click lasso points to select areas. Nothing changes until you apply.";
 
   const containerWidth = Math.max(
     viewportSize.width,

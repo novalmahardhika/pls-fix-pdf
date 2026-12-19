@@ -5,7 +5,9 @@ import { create } from "zustand";
 import {
   DEFAULT_TOLERANCE,
   type BackgroundEdit,
+  type BackgroundPolygon,
   type BackgroundReplacementKind,
+  type BackgroundSelection,
   type BackgroundStroke,
   type BackgroundStrokePoint,
   type ImageFit,
@@ -14,6 +16,7 @@ import {
 import type { PixelBuffer } from "@/lib/pixels";
 
 export type BackgroundBrushMode = "select" | "deselect";
+export type BackgroundSelectionTool = "brush" | "lasso";
 
 export interface BackgroundSource {
   file: File;
@@ -31,10 +34,13 @@ function createInitialState() {
     tolerance: DEFAULT_TOLERANCE,
     feather: true,
 
+    selectionTool: "brush" as BackgroundSelectionTool,
     brushMode: "select" as BackgroundBrushMode,
     brushSize: DEFAULT_BRUSH_SIZE,
-    /** Selected areas waiting for the user to remove or restore them. */
-    pendingStrokes: [] as BackgroundStroke[],
+    /** Selected brush strokes and closed polygons waiting to be applied. */
+    pendingSelections: [] as BackgroundSelection[],
+    /** Points of a polygon lasso currently being placed. */
+    draftPolygon: [] as BackgroundStrokePoint[],
     /** Applied manual selections, in order. */
     edits: [] as BackgroundEdit[],
 
@@ -63,10 +69,14 @@ interface BackgroundActions {
   setTolerance: (tolerance: number) => void;
   setFeather: (feather: boolean) => void;
 
+  setSelectionTool: (tool: BackgroundSelectionTool) => void;
   setBrushMode: (mode: BackgroundBrushMode) => void;
   setBrushSize: (size: number) => void;
   beginStroke: (point: BackgroundStrokePoint) => boolean;
   extendStroke: (point: BackgroundStrokePoint) => void;
+  addPolygonPoint: (point: BackgroundStrokePoint) => boolean;
+  closePolygon: () => boolean;
+  cancelPolygon: () => void;
   applySelection: (action: BackgroundEdit["action"]) => void;
   undo: () => void;
   clearPending: () => void;
@@ -89,7 +99,8 @@ type BackgroundState = BackgroundData & BackgroundActions;
 
 function sourceReset() {
   return {
-    pendingStrokes: [] as BackgroundStroke[],
+    pendingSelections: [] as BackgroundSelection[],
+    draftPolygon: [] as BackgroundStrokePoint[],
     edits: [] as BackgroundEdit[],
     nameOverride: null as string | null,
   };
@@ -124,61 +135,115 @@ export const useBackgroundStore = create<BackgroundState>()((set, get) => ({
   setTolerance: (tolerance) => set({ tolerance }),
   setFeather: (feather) => set({ feather }),
 
-  setBrushMode: (brushMode) => set({ brushMode }),
+  setSelectionTool: (selectionTool) => {
+    if (get().selectionTool === selectionTool) return;
+    set({ selectionTool, draftPolygon: [] });
+  },
+
+  setBrushMode: (brushMode) => {
+    if (get().brushMode === brushMode) return;
+    set({ brushMode, draftPolygon: [] });
+  },
+
   setBrushSize: (brushSize) => set({ brushSize }),
 
   beginStroke: (point) => {
-    const { brushMode, brushSize, pendingStrokes } = get();
+    const { selectionTool, brushMode, brushSize, pendingSelections } = get();
+    if (selectionTool !== "brush") return false;
     if (
       brushMode === "deselect" &&
-      !pendingStrokes.some((stroke) => stroke.mode === "add")
+      !pendingSelections.some((selection) => selection.mode === "add")
     ) {
       return false;
     }
     const stroke: BackgroundStroke = {
+      kind: "stroke",
       mode: brushMode === "select" ? "add" : "subtract",
       size: brushSize / 100,
       points: [point],
     };
-    set({ pendingStrokes: [...pendingStrokes, stroke] });
+    set({ pendingSelections: [...pendingSelections, stroke] });
     return true;
   },
 
   extendStroke: (point) => {
-    const current = get().pendingStrokes;
+    const current = get().pendingSelections;
     const last = current.at(-1);
-    if (!last) return;
+    if (!last || last.kind !== "stroke") return;
     const tail = last.points.at(-1);
     if (tail && Math.hypot(point.x - tail.x, point.y - tail.y) < 0.0025) {
       return;
     }
+    const next: BackgroundStroke = {
+      ...last,
+      points: [...last.points, point],
+    };
     set({
-      pendingStrokes: [
-        ...current.slice(0, -1),
-        { ...last, points: [...last.points, point] },
-      ],
+      pendingSelections: [...current.slice(0, -1), next],
     });
   },
 
-  applySelection: (action) => {
-    const { pendingStrokes, edits } = get();
-    if (pendingStrokes.length === 0) return;
+  addPolygonPoint: (point) => {
+    const { selectionTool, draftPolygon } = get();
+    if (selectionTool !== "lasso") return false;
+    const last = draftPolygon.at(-1);
+    if (last && Math.hypot(point.x - last.x, point.y - last.y) < 0.001) {
+      return false;
+    }
+    set({ draftPolygon: [...draftPolygon, point] });
+    return true;
+  },
+
+  closePolygon: () => {
+    const {
+      selectionTool,
+      brushMode,
+      draftPolygon,
+      pendingSelections,
+    } = get();
+    if (selectionTool !== "lasso" || draftPolygon.length < 3) return false;
+    if (
+      brushMode === "deselect" &&
+      !pendingSelections.some((selection) => selection.mode === "add")
+    ) {
+      set({ draftPolygon: [] });
+      return false;
+    }
+    const polygon: BackgroundPolygon = {
+      kind: "polygon",
+      mode: brushMode === "select" ? "add" : "subtract",
+      points: draftPolygon,
+    };
     set({
-      pendingStrokes: [],
-      edits: [...edits, { action, strokes: pendingStrokes }],
+      pendingSelections: [...pendingSelections, polygon],
+      draftPolygon: [],
+    });
+    return true;
+  },
+
+  cancelPolygon: () => set({ draftPolygon: [] }),
+
+  applySelection: (action) => {
+    const { pendingSelections, edits } = get();
+    if (pendingSelections.length === 0) return;
+    set({
+      pendingSelections: [],
+      edits: [...edits, { action, selections: pendingSelections }],
     });
   },
 
   undo: () => {
-    const { pendingStrokes, edits } = get();
-    if (pendingStrokes.length > 0) {
-      set({ pendingStrokes: pendingStrokes.slice(0, -1) });
+    const { draftPolygon, pendingSelections, edits } = get();
+    if (draftPolygon.length > 0) {
+      set({ draftPolygon: draftPolygon.slice(0, -1) });
+    } else if (pendingSelections.length > 0) {
+      set({ pendingSelections: pendingSelections.slice(0, -1) });
     } else if (edits.length > 0) {
       set({ edits: edits.slice(0, -1) });
     }
   },
 
-  clearPending: () => set({ pendingStrokes: [] }),
+  clearPending: () => set({ pendingSelections: [], draftPolygon: [] }),
   clearEdits: () => set({ edits: [] }),
 
   setReplacementKind: (replacementKind) => set({ replacementKind }),

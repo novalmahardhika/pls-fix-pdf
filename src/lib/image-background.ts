@@ -223,7 +223,7 @@ export function detectBackgroundMask(
   return mask;
 }
 
-/** A brush touch-up stroke drawn on the preview in normalized coordinates. */
+/** A point in normalized image coordinates. */
 export interface BackgroundStrokePoint {
   /** 0..1 across the image width. */
   x: number;
@@ -233,17 +233,29 @@ export interface BackgroundStrokePoint {
 
 export type BackgroundStrokeMode = "add" | "subtract";
 
+/** A freehand brush selection drawn on the preview in normalized coordinates. */
 export interface BackgroundStroke {
+  kind: "stroke";
   mode: BackgroundStrokeMode;
   /** Brush diameter as a fraction of the image's longer side. */
   size: number;
   points: readonly BackgroundStrokePoint[];
 }
 
+/** A closed polygon lasso selection in normalized coordinates. */
+export interface BackgroundPolygon {
+  kind: "polygon";
+  mode: BackgroundStrokeMode;
+  points: readonly BackgroundStrokePoint[];
+}
+
+/** One manual selection shape, staged in order before it is applied. */
+export type BackgroundSelection = BackgroundStroke | BackgroundPolygon;
+
 /** A staged selection that has been applied to the background mask. */
 export interface BackgroundEdit {
   action: "remove" | "restore";
-  strokes: readonly BackgroundStroke[];
+  selections: readonly BackgroundSelection[];
 }
 
 function paintDisc(
@@ -271,59 +283,130 @@ function paintDisc(
   }
 }
 
-/**
- * Applies manual brush strokes on top of a background mask: "remove" strokes
- * mark painted areas as background (1), "restore" strokes mark them as subject
- * (0). Strokes use normalized coordinates and proportional brush sizes so the
- * same edits apply to the preview and the full-resolution export.
- */
-export function applyBackgroundStrokes(
+function paintStroke(
   mask: Uint8Array,
   width: number,
   height: number,
-  strokes: readonly BackgroundStroke[],
+  stroke: BackgroundStroke,
+): void {
+  if (stroke.points.length === 0) return;
+  const longest = Math.max(width, height);
+  const value: 0 | 1 = stroke.mode === "add" ? 1 : 0;
+  const radius = Math.max(0.5, (stroke.size * longest) / 2);
+  const spacing = Math.max(0.5, radius / 2);
+
+  let previous: BackgroundStrokePoint | null = null;
+  for (const point of stroke.points) {
+    const centerX = point.x * width;
+    const centerY = point.y * height;
+    paintDisc(mask, width, height, centerX, centerY, radius, value);
+
+    if (previous) {
+      const fromX = previous.x * width;
+      const fromY = previous.y * height;
+      const distance = Math.hypot(centerX - fromX, centerY - fromY);
+      const steps = Math.floor(distance / spacing);
+      for (let step = 1; step < steps; step += 1) {
+        const t = step / steps;
+        paintDisc(
+          mask,
+          width,
+          height,
+          fromX + (centerX - fromX) * t,
+          fromY + (centerY - fromY) * t,
+          radius,
+          value,
+        );
+      }
+    }
+    previous = point;
+  }
+}
+
+/**
+ * Rasterizes a closed polygon with an even-odd scanline fill using pixel
+ * centers, so self-intersections and holes behave like a standard lasso.
+ */
+function fillPolygon(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  polygon: BackgroundPolygon,
+): void {
+  if (polygon.points.length < 3) return;
+  const value: 0 | 1 = polygon.mode === "add" ? 1 : 0;
+  const vertices = polygon.points.map((point) => ({
+    x: Math.max(0, Math.min(width, point.x * width)),
+    y: Math.max(0, Math.min(height, point.y * height)),
+  }));
+
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const vertex of vertices) {
+    if (vertex.y < minY) minY = vertex.y;
+    if (vertex.y > maxY) maxY = vertex.y;
+  }
+  if (!Number.isFinite(minY) || !Number.isFinite(maxY)) return;
+
+  const firstRow = Math.max(0, Math.ceil(minY - 0.5));
+  const lastRow = Math.min(height - 1, Math.floor(maxY - 0.5));
+  const crossings: number[] = [];
+
+  for (let y = firstRow; y <= lastRow; y += 1) {
+    const scanY = y + 0.5;
+    crossings.length = 0;
+    for (
+      let current = 0, previous = vertices.length - 1;
+      current < vertices.length;
+      previous = current, current += 1
+    ) {
+      const a = vertices[previous];
+      const b = vertices[current];
+      if (!a || !b) continue;
+      if ((a.y > scanY) !== (b.y > scanY)) {
+        const t = (scanY - a.y) / (b.y - a.y);
+        crossings.push(a.x + t * (b.x - a.x));
+      }
+    }
+    crossings.sort((a, b) => a - b);
+    for (let index = 0; index + 1 < crossings.length; index += 2) {
+      const startX = crossings[index] ?? 0;
+      const endX = crossings[index + 1] ?? 0;
+      const fromX = Math.max(0, Math.ceil(startX - 0.5));
+      const toX = Math.min(width - 1, Math.floor(endX - 0.5));
+      for (let x = fromX; x <= toX; x += 1) {
+        mask[y * width + x] = value;
+      }
+    }
+  }
+}
+
+/**
+ * Applies manual brush strokes and polygon lasso selections in order. Brush
+ * "add" and polygon "add" mark areas (1); "subtract" clears them (0). All
+ * coordinates are normalized and sizes proportional, so the same edits apply
+ * to the preview and the full-resolution export.
+ */
+export function applyBackgroundSelections(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  selections: readonly BackgroundSelection[],
 ): void {
   if (width <= 0 || height <= 0) return;
-  const longest = Math.max(width, height);
 
-  for (const stroke of strokes) {
-    if (stroke.points.length === 0) continue;
-    const value: 0 | 1 = stroke.mode === "add" ? 1 : 0;
-    const radius = Math.max(0.5, (stroke.size * longest) / 2);
-    const spacing = Math.max(0.5, radius / 2);
-
-    let previous: BackgroundStrokePoint | null = null;
-    for (const point of stroke.points) {
-      const centerX = point.x * width;
-      const centerY = point.y * height;
-      paintDisc(mask, width, height, centerX, centerY, radius, value);
-
-      if (previous) {
-        const fromX = previous.x * width;
-        const fromY = previous.y * height;
-        const distance = Math.hypot(centerX - fromX, centerY - fromY);
-        const steps = Math.floor(distance / spacing);
-        for (let step = 1; step < steps; step += 1) {
-          const t = step / steps;
-          paintDisc(
-            mask,
-            width,
-            height,
-            fromX + (centerX - fromX) * t,
-            fromY + (centerY - fromY) * t,
-            radius,
-            value,
-          );
-        }
-      }
-      previous = point;
+  for (const selection of selections) {
+    if (selection.kind === "stroke") {
+      paintStroke(mask, width, height, selection);
+    } else {
+      fillPolygon(mask, width, height, selection);
     }
   }
 }
 
 /**
  * Applies staged selection edits on top of a background mask. Each edit first
- * rasterizes its selection strokes, then marks those pixels as background
+ * rasterizes its selection shapes, then marks those pixels as background
  * ("remove") or subject ("restore"). Order matters, so later edits win.
  */
 export function applyBackgroundEdits(
@@ -336,9 +419,9 @@ export function applyBackgroundEdits(
   const selection = new Uint8Array(width * height);
 
   for (const edit of edits) {
-    if (edit.strokes.length === 0) continue;
+    if (edit.selections.length === 0) continue;
     selection.fill(0);
-    applyBackgroundStrokes(selection, width, height, edit.strokes);
+    applyBackgroundSelections(selection, width, height, edit.selections);
     const value: 0 | 1 = edit.action === "remove" ? 1 : 0;
     for (let index = 0; index < selection.length; index += 1) {
       if (selection[index] === 1) mask[index] = value;

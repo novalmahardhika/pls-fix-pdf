@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyBackgroundEdits,
-  applyBackgroundStrokes,
+  applyBackgroundSelections,
   buildAlphaMask,
   compositeBackground,
   detectBackgroundMask,
@@ -223,13 +223,18 @@ describe("compositeBackground", () => {
   });
 });
 
-describe("applyBackgroundStrokes", () => {
-  it("marks a circular area as removed", () => {
+describe("applyBackgroundSelections", () => {
+  it("marks a circular brush area as removed", () => {
     const width = 20;
     const height = 10;
     const mask = new Uint8Array(width * height);
-    applyBackgroundStrokes(mask, width, height, [
-      { mode: "add", size: 0.5, points: [{ x: 0.5, y: 0.5 }] },
+    applyBackgroundSelections(mask, width, height, [
+      {
+        kind: "stroke",
+        mode: "add",
+        size: 0.5,
+        points: [{ x: 0.5, y: 0.5 }],
+      },
     ]);
     // Diameter is 50% of the 20px longer side -> 10px, radius 5 around (10, 5).
     expect(mask[5 * width + 10]).toBe(1);
@@ -242,19 +247,25 @@ describe("applyBackgroundStrokes", () => {
     const width = 20;
     const height = 10;
     const mask = new Uint8Array(width * height).fill(1);
-    applyBackgroundStrokes(mask, width, height, [
-      { mode: "subtract", size: 0.4, points: [{ x: 0.5, y: 0.5 }] },
+    applyBackgroundSelections(mask, width, height, [
+      {
+        kind: "stroke",
+        mode: "subtract",
+        size: 0.4,
+        points: [{ x: 0.5, y: 0.5 }],
+      },
     ]);
     expect(mask[5 * width + 10]).toBe(0);
     expect(mask[0]).toBe(1);
   });
 
-  it("interpolates points into a continuous stroke", () => {
+  it("interpolates points into a continuous brush stroke", () => {
     const width = 40;
     const height = 20;
     const mask = new Uint8Array(width * height);
-    applyBackgroundStrokes(mask, width, height, [
+    applyBackgroundSelections(mask, width, height, [
       {
+        kind: "stroke",
         mode: "add",
         size: 0.15,
         points: [
@@ -269,19 +280,82 @@ describe("applyBackgroundStrokes", () => {
     expect(mask[0]).toBe(0);
   });
 
-  it("applies strokes in order and keeps coordinates proportional on tall images", () => {
+  it("applies brush strokes in order and keeps coordinates proportional on tall images", () => {
     const width = 10;
     const height = 30;
     const mask = new Uint8Array(width * height);
-    applyBackgroundStrokes(mask, width, height, [
-      { mode: "add", size: 0.2, points: [{ x: 0.5, y: 0.25 }] },
-      { mode: "subtract", size: 0.2, points: [{ x: 0.5, y: 0.25 }] },
-      { mode: "add", size: 0.2, points: [{ x: 0.5, y: 0.75 }] },
+    applyBackgroundSelections(mask, width, height, [
+      {
+        kind: "stroke",
+        mode: "add",
+        size: 0.2,
+        points: [{ x: 0.5, y: 0.25 }],
+      },
+      {
+        kind: "stroke",
+        mode: "subtract",
+        size: 0.2,
+        points: [{ x: 0.5, y: 0.25 }],
+      },
+      {
+        kind: "stroke",
+        mode: "add",
+        size: 0.2,
+        points: [{ x: 0.5, y: 0.75 }],
+      },
     ]);
     expect(mask[7 * width + 5]).toBe(0);
     expect(mask[22 * width + 5]).toBe(1);
     expect(mask[22 * width + 0]).toBe(0);
     expect(mask[0]).toBe(0);
+  });
+
+  it("fills a closed polygon lasso selection using normalized coordinates", () => {
+    const width = 40;
+    const height = 20;
+    const mask = new Uint8Array(width * height);
+    applyBackgroundSelections(mask, width, height, [
+      {
+        kind: "polygon",
+        mode: "add",
+        points: [
+          { x: 0.25, y: 0.25 },
+          { x: 0.75, y: 0.25 },
+          { x: 0.75, y: 0.75 },
+          { x: 0.25, y: 0.75 },
+        ],
+      },
+    ]);
+
+    expect(mask[10 * width + 20]).toBe(1);
+    expect(mask[5 * width + 10]).toBe(1);
+    expect(mask[5 * width + 9]).toBe(0);
+    expect(mask[15 * width + 20]).toBe(0);
+    expect(mask[0]).toBe(0);
+  });
+
+  it("carves subtract polygons and lets later shapes override earlier ones", () => {
+    const width = 10;
+    const height = 10;
+    const mask = new Uint8Array(width * height);
+    const square = (from: number, to: number) => [
+      { x: from, y: from },
+      { x: to, y: from },
+      { x: to, y: to },
+      { x: from, y: to },
+    ];
+    applyBackgroundSelections(mask, width, height, [
+      { kind: "polygon", mode: "add", points: square(0, 1) },
+      { kind: "polygon", mode: "subtract", points: square(0.3, 0.7) },
+      { kind: "polygon", mode: "add", points: square(0.4, 0.6) },
+    ]);
+
+    expect(mask[0]).toBe(1);
+    // The subtract polygon carved a hole in the earlier selection.
+    expect(mask[3 * width + 3]).toBe(0);
+    // The final add polygon restored the center of that hole.
+    expect(mask[4 * width + 4]).toBe(1);
+    expect(mask[5 * width + 5]).toBe(1);
   });
 });
 
@@ -295,13 +369,15 @@ describe("applyBackgroundEdits", () => {
     applyBackgroundEdits(mask, width, height, [
       {
         action: "remove",
-        strokes: [
+        selections: [
           {
+            kind: "stroke",
             mode: "add",
             size: 0.5,
             points: [{ x: 0.3, y: 0.5 }],
           },
           {
+            kind: "stroke",
             mode: "subtract",
             size: 0.2,
             points: [{ x: 0.3, y: 0.5 }],
@@ -310,8 +386,13 @@ describe("applyBackgroundEdits", () => {
       },
       {
         action: "restore",
-        strokes: [
-          { mode: "add", size: 0.3, points: [{ x: 0.2, y: 0.5 }] },
+        selections: [
+          {
+            kind: "stroke",
+            mode: "add",
+            size: 0.3,
+            points: [{ x: 0.2, y: 0.5 }],
+          },
         ],
       },
     ]);
@@ -331,14 +412,58 @@ describe("applyBackgroundEdits", () => {
     applyBackgroundEdits(mask, width, height, [
       {
         action: "restore",
-        strokes: [{ mode: "add", size: 0.3, points: [{ x: 0.5, y: 0.5 }] }],
+        selections: [
+          {
+            kind: "stroke",
+            mode: "add",
+            size: 0.3,
+            points: [{ x: 0.5, y: 0.5 }],
+          },
+        ],
       },
       {
         action: "remove",
-        strokes: [{ mode: "add", size: 0.3, points: [{ x: 0.5, y: 0.5 }] }],
+        selections: [
+          {
+            kind: "stroke",
+            mode: "add",
+            size: 0.3,
+            points: [{ x: 0.5, y: 0.5 }],
+          },
+        ],
       },
     ]);
     expect(mask[10 * width + 10]).toBe(1);
+  });
+
+  it("applies polygon lasso edits as removal or restore", () => {
+    const width = 10;
+    const height = 10;
+    const mask = new Uint8Array(width * height);
+    const square = (from: number, to: number) => [
+      { x: from, y: from },
+      { x: to, y: from },
+      { x: to, y: to },
+      { x: from, y: to },
+    ];
+    applyBackgroundEdits(mask, width, height, [
+      {
+        action: "remove",
+        selections: [
+          { kind: "polygon", mode: "add", points: square(0.2, 0.8) },
+        ],
+      },
+      {
+        action: "restore",
+        selections: [
+          { kind: "polygon", mode: "add", points: square(0.4, 0.6) },
+        ],
+      },
+    ]);
+
+    expect(mask[2 * width + 2]).toBe(1);
+    expect(mask[5 * width + 5]).toBe(0);
+    expect(mask[9 * width + 9]).toBe(0);
   });
 });
 

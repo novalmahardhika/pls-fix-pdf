@@ -787,10 +787,10 @@ test.describe("landing and workspace", () => {
     };
 
     const selectBrush = page
-      .getByRole("group", { name: "Selection brush" })
+      .getByRole("group", { name: "Selection action" })
       .getByRole("button", { name: "Select area", exact: true });
     const deselectBrush = page
-      .getByRole("group", { name: "Selection brush" })
+      .getByRole("group", { name: "Selection action" })
       .getByRole("button", { name: "Deselect area", exact: true });
     const removeSelected = page.getByRole("button", {
       name: "Remove selected",
@@ -801,7 +801,7 @@ test.describe("landing and workspace", () => {
       exact: true,
     });
     const undoBrushEdit = page.getByRole("button", {
-      name: "Undo brush edit",
+      name: "Undo selection edit",
     });
     const downloadButton = page.getByRole("button", {
       name: "Download PNG image",
@@ -813,7 +813,7 @@ test.describe("landing and workspace", () => {
     await page.mouse.click(center.x, center.y);
     await expect(
       page.getByText(
-        "1 selection stroke ready. Apply below to remove or restore these areas.",
+        "1 selection ready. Apply below to remove or restore these areas.",
       ),
     ).toBeVisible();
     await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBeGreaterThan(50);
@@ -840,7 +840,7 @@ test.describe("landing and workspace", () => {
     await page.mouse.click(center.x, center.y);
     await expect(
       page.getByText(
-        "3 selection strokes ready. Apply below to remove or restore these areas.",
+        "3 selections ready. Apply below to remove or restore these areas.",
       ),
     ).toBeVisible();
     await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBeGreaterThan(50);
@@ -947,6 +947,214 @@ test.describe("landing and workspace", () => {
     expect(png.pixels[0]).toEqual(brandBlue);
     expect(png.pixels[1]).toEqual([255, 255, 255, 255]);
     expect(png.pixels[2]).toEqual([17, 24, 39, 255]);
+  });
+
+  test("selects and removes background areas with the polygonal lasso", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+    const canvas = page.getByRole("img", { name: "Background preview" });
+    await expect(canvas).toBeVisible();
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    const pointOnCanvas = async (x: number, y: number) => {
+      const box = await canvas.boundingBox();
+      if (!box) throw new Error("Missing preview canvas box");
+      return { x: box.x + box.width * x, y: box.y + box.height * y };
+    };
+    const clickPoint = async (x: number, y: number) => {
+      const point = await pointOnCanvas(x, y);
+      await page.mouse.click(point.x, point.y);
+      return point;
+    };
+
+    const toolGroup = page.getByRole("group", { name: "Selection tool" });
+    const actionGroup = page.getByRole("group", { name: "Selection action" });
+    await toolGroup
+      .getByRole("button", { name: "Polygonal lasso", exact: true })
+      .click();
+    const removeSelected = page.getByRole("button", {
+      name: "Remove selected",
+      exact: true,
+    });
+    const restoreSelected = page.getByRole("button", {
+      name: "Restore selected",
+      exact: true,
+    });
+    const downloadButton = page.getByRole("button", {
+      name: "Download PNG image",
+    });
+    const undoSelectionEdit = page.getByRole("button", {
+      name: "Undo selection edit",
+    });
+
+    // Points can be undone one by one with Backspace and the whole draft
+    // cancelled with Escape without touching the image.
+    await clickPoint(0.1, 0.1);
+    await clickPoint(0.2, 0.1);
+    await expect(
+      page.getByText(
+        "2 polygon points placed. Add 1 more point to form an area.",
+      ),
+    ).toBeVisible();
+    await page.keyboard.press("Backspace");
+    await expect(
+      page.getByText(
+        "1 polygon point placed. Add 2 more points to form an area.",
+      ),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByText(
+        "Click around an area on the preview to place polygon points.",
+      ),
+    ).toBeVisible();
+    expect(await previewOverlayAlpha(page, 20, 12)).toBe(0);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    // Draw a staged polygon over the left side of the subject and close it
+    // by clicking the first point.
+    const first = await clickPoint(0.3, 0.3);
+    await clickPoint(0.6, 0.3);
+    await clickPoint(0.6, 0.7);
+    await clickPoint(0.3, 0.7);
+    await expect(
+      page.getByText(
+        "4 polygon points placed. Click the first point, press Enter, or use Finish polygon to close the selection.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Finish polygon", exact: true }),
+    ).toBeEnabled();
+    await expect
+      .poll(() => previewOverlayAlpha(page, 80, 60))
+      .toBeGreaterThan(50);
+    expect(await previewOverlayAlpha(page, 110, 60)).toBe(0);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+    await expect(downloadButton).toBeDisabled();
+    await expect(
+      page.getByText("Apply or clear the selected area before downloading."),
+    ).toBeVisible();
+
+    await page.mouse.click(first.x, first.y);
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+    await expect
+      .poll(() => previewOverlayAlpha(page, 80, 60))
+      .toBeGreaterThan(50);
+
+    await removeSelected.click();
+    await expect
+      .poll(() => previewPixel(page, 80, 60))
+      .toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 110, 60)).toEqual([17, 24, 39, 255]);
+    await expect(
+      page.getByText("1 applied edit. Undo removes the last one."),
+    ).toBeVisible();
+    await expect(downloadButton).toBeEnabled();
+
+    // Adjust the replacement color after the polygon removal was applied.
+    await page
+      .getByRole("group", { name: "Background replacement" })
+      .getByRole("button", { name: "Color" })
+      .click();
+    await page
+      .getByRole("button", { name: "Use Brand blue background" })
+      .click();
+    const brandBlue = [61, 53, 224, 255];
+    await expect.poll(() => previewPixel(page, 80, 60)).toEqual(brandBlue);
+    expect(await previewPixel(page, 110, 60)).toEqual([17, 24, 39, 255]);
+
+    // Draw a polygon over the removed top-left backdrop and close it with
+    // Enter, then apply Restore selected to recover the original white pixels.
+    await actionGroup
+      .getByRole("button", { name: "Select area", exact: true })
+      .click();
+    await clickPoint(0.05, 0.05);
+    await clickPoint(0.25, 0.05);
+    await clickPoint(0.25, 0.25);
+    await clickPoint(0.05, 0.25);
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    await expect
+      .poll(() => previewOverlayAlpha(page, 24, 18))
+      .toBeGreaterThan(50);
+    expect(await previewPixel(page, 24, 18)).toEqual(brandBlue);
+    await expect(downloadButton).toBeDisabled();
+    await restoreSelected.click();
+    await expect
+      .poll(() => previewPixel(page, 24, 18))
+      .toEqual([255, 255, 255, 255]);
+    expect(await previewPixel(page, 60, 18)).toEqual(brandBlue);
+    await expect(
+      page.getByText("2 applied edits. Undo removes the last one."),
+    ).toBeVisible();
+
+    // Close a polygon with the Finish polygon button, then undo the pending
+    // selection before it is applied.
+    await clickPoint(0.8, 0.2);
+    await clickPoint(0.9, 0.2);
+    await clickPoint(0.9, 0.3);
+    await page
+      .getByRole("button", { name: "Finish polygon", exact: true })
+      .click();
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    await expect
+      .poll(() => previewOverlayAlpha(page, 140, 28))
+      .toBeGreaterThan(50);
+    await expect(downloadButton).toBeDisabled();
+    await undoSelectionEdit.click();
+    await expect.poll(() => previewOverlayAlpha(page, 140, 28)).toBe(0);
+    await expect(downloadButton).toBeEnabled();
+
+    // Double-click closes another polygon, and Clear selection discards it.
+    await clickPoint(0.65, 0.2);
+    await clickPoint(0.75, 0.2);
+    const third = await pointOnCanvas(0.75, 0.3);
+    await page.mouse.dblclick(third.x, third.y);
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    await expect
+      .poll(() => previewOverlayAlpha(page, 116, 28))
+      .toBeGreaterThan(50);
+    await page
+      .getByRole("button", { name: "Clear selection", exact: true })
+      .click();
+    await expect.poll(() => previewOverlayAlpha(page, 116, 28)).toBe(0);
+
+    // Full-resolution export matches the polygon removal and restore edits.
+    const downloadPromise = page.waitForEvent("download");
+    await downloadButton.click();
+    const download = await downloadPromise;
+    const filePath = await download.path();
+    if (!filePath) throw new Error("PNG download had no path");
+    const png = await sampleImagePixels(page, await readFile(filePath), [
+      { x: 80, y: 60 },
+      { x: 110, y: 60 },
+      { x: 24, y: 18 },
+    ]);
+    expect(png.width).toBe(160);
+    expect(png.height).toBe(120);
+    expect(png.pixels[0]).toEqual(brandBlue);
+    expect(png.pixels[1]).toEqual([17, 24, 39, 255]);
+    expect(png.pixels[2]).toEqual([255, 255, 255, 255]);
   });
 
   test("fills a form without flattening", async ({ page }) => {

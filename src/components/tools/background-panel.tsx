@@ -3,10 +3,12 @@
 import { useRef, useState, type DragEvent, type ReactNode } from "react";
 import {
   BrushIcon,
+  CheckIcon,
   DownloadIcon,
   EraserIcon,
   ImagePlusIcon,
   ImageUpIcon,
+  LassoSelectIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   Trash2Icon,
@@ -51,6 +53,7 @@ import { exportBackgroundImage } from "@/lib/pdf/actions";
 import {
   useBackgroundStore,
   type BackgroundBrushMode,
+  type BackgroundSelectionTool,
 } from "@/lib/stores/background-store";
 import { useEditorStore } from "@/lib/stores/editor-store";
 import { useIntakeStore } from "@/lib/stores/intake-store";
@@ -124,8 +127,10 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
     : "image-background";
   const baseName = background.nameOverride ?? defaultBaseName;
 
-  const pendingCount = background.pendingStrokes.length;
+  const pendingCount = background.pendingSelections.length;
+  const draftPointCount = background.draftPolygon.length;
   const editCount = background.edits.length;
+  const hasPendingSelection = pendingCount > 0 || draftPointCount > 0;
 
   const openPicker = () => inputRef.current?.click();
 
@@ -172,7 +177,7 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
   };
 
   const handleExport = async () => {
-    if (!sourceLoaded || pendingCount > 0) return;
+    if (!sourceLoaded || pendingCount > 0 || draftPointCount > 0) return;
     const state = useBackgroundStore.getState();
     state.setExporting(true);
     let ok = false;
@@ -211,7 +216,25 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
     !background.exporting &&
     !background.backgroundBusy &&
     pendingCount === 0 &&
+    draftPointCount === 0 &&
     !(background.replacementKind === "image" && !background.backgroundImage);
+
+  const selectionToolOptions: readonly {
+    value: BackgroundSelectionTool;
+    label: string;
+    icon: ReactNode;
+  }[] = [
+    {
+      value: "brush",
+      label: "Brush",
+      icon: <BrushIcon className="size-3.5" aria-hidden="true" />,
+    },
+    {
+      value: "lasso",
+      label: "Polygonal lasso",
+      icon: <LassoSelectIcon className="size-3.5" aria-hidden="true" />,
+    },
+  ];
 
   const brushModeOptions: readonly {
     value: BackgroundBrushMode;
@@ -362,26 +385,68 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
 
           <PanelSection
             title="Manual selection"
-            description="Brush over the preview to select areas, then apply the selection as removal or restore. Nothing changes until you apply."
+            description="Select areas with the brush or polygonal lasso, then apply them as removal or restore. Nothing changes until you apply."
           >
             <Segmented
-              label="Selection brush"
+              label="Selection tool"
+              value={background.selectionTool}
+              onChange={background.setSelectionTool}
+              options={selectionToolOptions}
+            />
+            <Segmented
+              label="Selection action"
               value={background.brushMode}
               onChange={background.setBrushMode}
               options={brushModeOptions}
             />
-            <RangeField
-              label="Brush size"
-              value={background.brushSize}
-              min={2}
-              max={30}
-              step={1}
-              format={(value) => `${value}%`}
-              onValueChange={background.setBrushSize}
-            />
+            {background.selectionTool === "brush" ? (
+              <RangeField
+                label="Brush size"
+                value={background.brushSize}
+                min={2}
+                max={30}
+                step={1}
+                format={(value) => `${value}%`}
+                onValueChange={background.setBrushSize}
+              />
+            ) : (
+              <div className="flex flex-col gap-2">
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  {draftPointCount > 0
+                    ? draftPointCount >= 3
+                      ? `${pluralize(draftPointCount, "polygon point")} placed. Click the first point, press Enter, or use Finish polygon to close the selection.`
+                      : `${pluralize(draftPointCount, "polygon point")} placed. Add ${3 - draftPointCount} more ${3 - draftPointCount === 1 ? "point" : "points"} to form an area.`
+                    : "Click around an area on the preview to place polygon points."}
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={draftPointCount < 3}
+                    onClick={() => background.closePolygon()}
+                  >
+                    <CheckIcon aria-hidden="true" />
+                    Finish polygon
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={draftPointCount === 0}
+                    onClick={background.cancelPolygon}
+                  >
+                    <XIcon aria-hidden="true" />
+                    Cancel polygon
+                  </Button>
+                </div>
+                <InlineNote>
+                  Click the first point, double-click, or press Enter to close.
+                  Backspace removes the last point; Escape cancels.
+                </InlineNote>
+              </div>
+            )}
             <p className="text-[11px] leading-relaxed text-muted-foreground">
               {pendingCount > 0
-                ? `${pluralize(pendingCount, "selection stroke")} ready. Apply below to remove or restore these areas.`
+                ? `${pluralize(pendingCount, "selection")} ready. Apply below to remove or restore these areas.`
                 : editCount > 0
                   ? `${pluralize(editCount, "applied edit")}. Undo removes the last one.`
                   : "No manual edits yet."}
@@ -410,8 +475,10 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
               <Button
                 variant="outline"
                 size="xs"
-                aria-label="Undo brush edit"
-                disabled={pendingCount === 0 && editCount === 0}
+                aria-label="Undo selection edit"
+                disabled={
+                  pendingCount === 0 && draftPointCount === 0 && editCount === 0
+                }
                 onClick={background.undo}
               >
                 <Undo2Icon aria-hidden="true" />
@@ -420,7 +487,7 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
               <Button
                 variant="ghost"
                 size="xs"
-                disabled={pendingCount === 0}
+                disabled={pendingCount === 0 && draftPointCount === 0}
                 onClick={background.clearPending}
               >
                 <Trash2Icon aria-hidden="true" />
@@ -603,7 +670,7 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
                 with white.
               </InlineNote>
             ) : null}
-            {pendingCount > 0 ? (
+            {hasPendingSelection ? (
               <InlineNote tone="warning">
                 Apply or clear the selected area before downloading.
               </InlineNote>

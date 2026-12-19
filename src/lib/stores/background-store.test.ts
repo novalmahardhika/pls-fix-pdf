@@ -18,30 +18,30 @@ describe("useBackgroundStore manual selection", () => {
     const store = useBackgroundStore.getState();
     expect(store.beginStroke({ x: 0.5, y: 0.5 })).toBe(true);
     store.extendStroke({ x: 0.6, y: 0.5 });
-    expect(useBackgroundStore.getState().pendingStrokes).toHaveLength(1);
-    expect(useBackgroundStore.getState().pendingStrokes[0]?.points).toHaveLength(
-      2,
-    );
+    expect(useBackgroundStore.getState().pendingSelections).toHaveLength(1);
+    expect(
+      useBackgroundStore.getState().pendingSelections[0]?.points,
+    ).toHaveLength(2);
     expect(useBackgroundStore.getState().edits).toHaveLength(0);
 
     useBackgroundStore.getState().setBrushMode("deselect");
     expect(
       useBackgroundStore.getState().beginStroke({ x: 0.5, y: 0.5 }),
     ).toBe(true);
-    expect(useBackgroundStore.getState().pendingStrokes).toHaveLength(2);
-    expect(useBackgroundStore.getState().pendingStrokes[1]?.mode).toBe(
-      "subtract",
-    );
+    expect(useBackgroundStore.getState().pendingSelections).toHaveLength(2);
+    expect(useBackgroundStore.getState().pendingSelections[1]).toMatchObject({
+      kind: "stroke",
+      mode: "subtract",
+    });
 
     useBackgroundStore.getState().applySelection("remove");
     const applied = useBackgroundStore.getState();
-    expect(applied.pendingStrokes).toHaveLength(0);
+    expect(applied.pendingSelections).toHaveLength(0);
     expect(applied.edits).toHaveLength(1);
     expect(applied.edits[0]?.action).toBe("remove");
-    expect(applied.edits[0]?.strokes.map((stroke) => stroke.mode)).toEqual([
-      "add",
-      "subtract",
-    ]);
+    expect(
+      applied.edits[0]?.selections.map((selection) => selection.mode),
+    ).toEqual(["add", "subtract"]);
   });
 
   it("ignores deselect strokes before any selection exists", () => {
@@ -49,33 +49,125 @@ describe("useBackgroundStore manual selection", () => {
     expect(
       useBackgroundStore.getState().beginStroke({ x: 0.5, y: 0.5 }),
     ).toBe(false);
-    expect(useBackgroundStore.getState().pendingStrokes).toHaveLength(0);
+    expect(useBackgroundStore.getState().pendingSelections).toHaveLength(0);
     expect(useBackgroundStore.getState().edits).toHaveLength(0);
   });
 
-  it("undoes pending strokes before applied edits and clears each group", () => {
+  it("stages polygon lasso points and closes them into a selection", () => {
     const store = () => useBackgroundStore.getState();
-    store().beginStroke({ x: 0.2, y: 0.2 });
-    store().applySelection("restore");
-    store().beginStroke({ x: 0.4, y: 0.4 });
-    expect(store().pendingStrokes).toHaveLength(1);
-    expect(store().edits).toHaveLength(1);
+    store().setSelectionTool("lasso");
+    expect(store().addPolygonPoint({ x: 0.2, y: 0.2 })).toBe(true);
+    expect(store().addPolygonPoint({ x: 0.4, y: 0.2 })).toBe(true);
+    expect(store().closePolygon()).toBe(false);
+    expect(store().draftPolygon).toHaveLength(2);
+    expect(store().pendingSelections).toHaveLength(0);
 
+    expect(store().addPolygonPoint({ x: 0.4, y: 0.6 })).toBe(true);
+    expect(store().closePolygon()).toBe(true);
+    expect(store().draftPolygon).toHaveLength(0);
+    expect(store().pendingSelections).toHaveLength(1);
+    expect(store().pendingSelections[0]).toEqual({
+      kind: "polygon",
+      mode: "add",
+      points: [
+        { x: 0.2, y: 0.2 },
+        { x: 0.4, y: 0.2 },
+        { x: 0.4, y: 0.6 },
+      ],
+    });
+
+    store().applySelection("remove");
+    const applied = store();
+    expect(applied.pendingSelections).toHaveLength(0);
+    expect(applied.edits[0]?.selections[0]).toMatchObject({
+      kind: "polygon",
+      mode: "add",
+    });
+  });
+
+  it("supports subtract polygons after a pending selection exists", () => {
+    const store = () => useBackgroundStore.getState();
+    store().setSelectionTool("lasso");
+    store().addPolygonPoint({ x: 0.1, y: 0.1 });
+    store().addPolygonPoint({ x: 0.9, y: 0.1 });
+    store().addPolygonPoint({ x: 0.9, y: 0.9 });
+
+    // Deselecting before any pending add selection is ignored.
+    store().setBrushMode("deselect");
+    store().addPolygonPoint({ x: 0.3, y: 0.3 });
+    store().addPolygonPoint({ x: 0.5, y: 0.3 });
+    store().addPolygonPoint({ x: 0.5, y: 0.5 });
+    expect(store().closePolygon()).toBe(false);
+    expect(store().draftPolygon).toHaveLength(0);
+
+    store().setBrushMode("select");
+    store().addPolygonPoint({ x: 0.1, y: 0.1 });
+    store().addPolygonPoint({ x: 0.9, y: 0.1 });
+    store().addPolygonPoint({ x: 0.9, y: 0.9 });
+    expect(store().closePolygon()).toBe(true);
+    store().setBrushMode("deselect");
+    store().addPolygonPoint({ x: 0.3, y: 0.3 });
+    store().addPolygonPoint({ x: 0.5, y: 0.3 });
+    store().addPolygonPoint({ x: 0.5, y: 0.5 });
+    expect(store().closePolygon()).toBe(true);
+    expect(store().pendingSelections.map((selection) => selection.mode)).toEqual(
+      ["add", "subtract"],
+    );
+  });
+
+  it("undoes draft points, pending selections, and applied edits in order", () => {
+    const store = () => useBackgroundStore.getState();
+    store().setSelectionTool("lasso");
+    store().addPolygonPoint({ x: 0.1, y: 0.1 });
+    store().addPolygonPoint({ x: 0.4, y: 0.1 });
+    store().addPolygonPoint({ x: 0.4, y: 0.4 });
+    store().closePolygon();
+    store().applySelection("restore");
+
+    store().addPolygonPoint({ x: 0.6, y: 0.6 });
+    store().addPolygonPoint({ x: 0.8, y: 0.6 });
+    expect(store().draftPolygon).toHaveLength(2);
     store().undo();
-    expect(store().pendingStrokes).toHaveLength(0);
+    expect(store().draftPolygon).toHaveLength(1);
+    store().undo();
+    expect(store().draftPolygon).toHaveLength(0);
+    expect(store().pendingSelections).toHaveLength(0);
     expect(store().edits).toHaveLength(1);
 
     store().undo();
     expect(store().edits).toHaveLength(0);
 
-    store().beginStroke({ x: 0.1, y: 0.1 });
+    store().addPolygonPoint({ x: 0.2, y: 0.2 });
+    store().addPolygonPoint({ x: 0.4, y: 0.2 });
+    store().addPolygonPoint({ x: 0.4, y: 0.4 });
+    store().closePolygon();
+    store().addPolygonPoint({ x: 0.7, y: 0.7 });
     store().clearPending();
-    expect(store().pendingStrokes).toHaveLength(0);
+    expect(store().pendingSelections).toHaveLength(0);
+    expect(store().draftPolygon).toHaveLength(0);
 
-    store().beginStroke({ x: 0.2, y: 0.2 });
+    store().addPolygonPoint({ x: 0.2, y: 0.2 });
+    store().addPolygonPoint({ x: 0.4, y: 0.2 });
+    store().addPolygonPoint({ x: 0.4, y: 0.4 });
+    store().closePolygon();
     store().applySelection("remove");
     store().clearEdits();
     expect(store().edits).toHaveLength(0);
+  });
+
+  it("cancels an unfinished polygon when switching tools or modes", () => {
+    const store = () => useBackgroundStore.getState();
+    store().setSelectionTool("lasso");
+    store().addPolygonPoint({ x: 0.2, y: 0.2 });
+    store().setSelectionTool("brush");
+    expect(store().draftPolygon).toHaveLength(0);
+    store().addPolygonPoint({ x: 0.3, y: 0.3 });
+    expect(store().draftPolygon).toHaveLength(0);
+
+    store().setSelectionTool("lasso");
+    store().addPolygonPoint({ x: 0.2, y: 0.2 });
+    store().setBrushMode("deselect");
+    expect(store().draftPolygon).toHaveLength(0);
   });
 
   it("resets staged edits and name overrides when a new source loads", () => {
@@ -83,11 +175,17 @@ describe("useBackgroundStore manual selection", () => {
     const file = new File(["image"], "photo.png", { type: "image/png" });
     const image = pixel();
     store().setNameOverride("custom-name");
-    store().beginStroke({ x: 0.3, y: 0.3 });
+    store().setSelectionTool("lasso");
+    store().addPolygonPoint({ x: 0.1, y: 0.1 });
+    store().addPolygonPoint({ x: 0.4, y: 0.1 });
+    store().addPolygonPoint({ x: 0.4, y: 0.4 });
+    store().closePolygon();
     store().applySelection("remove");
+    store().addPolygonPoint({ x: 0.6, y: 0.6 });
 
     store().setSource({ file, image, preview: image });
-    expect(store().pendingStrokes).toHaveLength(0);
+    expect(store().pendingSelections).toHaveLength(0);
+    expect(store().draftPolygon).toHaveLength(0);
     expect(store().edits).toHaveLength(0);
     expect(store().nameOverride).toBeNull();
 

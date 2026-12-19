@@ -23,7 +23,7 @@ export history are written to `localStorage`.
 | Watermark | Text or image stamps with opacity, angle, tiling, page ranges |
 | Page numbers | Custom formats, anchors, starts, skip-first, page ranges |
 | Fill & sign | Fill AcroForm fields, flatten, and stamp drawn/typed signatures |
-| Background | Automatically remove an image background by color tolerance, select areas to remove or restore, then replace it with transparency, a solid color, or another image |
+| Background | Automatically remove an image background by color tolerance, refine it with a brush or polygonal lasso, then replace it with transparency, a solid color, or another image |
 
 Also included: encrypted-PDF detection, 5,000-page guard, 100 MB default file
 limit, dark mode, keyboard shortcuts (undo/redo, delete, rotate, select all,
