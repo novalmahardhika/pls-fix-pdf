@@ -1,11 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   DownloadIcon,
+  EraserIcon,
   ImagePlusIcon,
   ImageUpIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
+  Trash2Icon,
+  Undo2Icon,
   XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -25,18 +36,21 @@ import { Spinner } from "@/components/ui/spinner";
 import { useFileIntake } from "@/hooks/use-file-intake";
 import { toAppError } from "@/lib/errors";
 import { assertImageFile } from "@/lib/files";
-import { formatBytes, sanitizeFileName } from "@/lib/format";
+import { formatBytes, pluralize, sanitizeFileName } from "@/lib/format";
 import {
   DEFAULT_TOLERANCE,
   MAX_BACKGROUND_IMAGE_SIDE,
   MAX_BACKGROUND_SOURCE_SIDE,
   PREVIEW_IMAGE_SIDE,
+  applyBackgroundStrokes,
   buildAlphaMask,
   compositeBackground,
   decodeImageFile,
   detectBackgroundMask,
   scalePixelBuffer,
   type BackgroundReplacement,
+  type BackgroundStroke,
+  type BackgroundStrokePoint,
   type ImageFit,
   type OutputImageFormat,
 } from "@/lib/image-background";
@@ -61,6 +75,10 @@ const FORMAT_SUFFIX: Record<OutputImageFormat, string> = {
 };
 
 type ReplacementKind = "transparent" | "color" | "image";
+type BrushMode = "remove" | "restore";
+
+const DEFAULT_BRUSH_SIZE = 10;
+const EMPTY_STROKES: BackgroundStroke[] = [];
 
 const COLOR_PRESETS = [
   { label: "White", value: "#ffffff" },
@@ -81,8 +99,17 @@ interface BackgroundSource {
   preview: PixelBuffer;
 }
 
-function PreviewCanvas({ image }: { image: PixelBuffer }) {
+function PreviewCanvas({
+  image,
+  onStrokeStart,
+  onStrokePoint,
+}: {
+  image: PixelBuffer;
+  onStrokeStart?: (point: BackgroundStrokePoint) => void;
+  onStrokePoint?: (point: BackgroundStrokePoint) => void;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pointerIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -101,6 +128,23 @@ function PreviewCanvas({ image }: { image: PixelBuffer }) {
     );
   }, [image]);
 
+  const pointFromPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+    return {
+      x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+      y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
+    };
+  };
+
+  const finishPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (pointerIdRef.current !== event.pointerId) return;
+    pointerIdRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
   return (
     <canvas
       ref={canvasRef}
@@ -108,7 +152,29 @@ function PreviewCanvas({ image }: { image: PixelBuffer }) {
       height={image.height}
       role="img"
       aria-label="Background preview"
-      className="h-auto max-h-[220px] w-auto max-w-full rounded-md"
+      title={
+        onStrokeStart
+          ? "Drag on the image to remove an area or restore original pixels."
+          : undefined
+      }
+      onPointerDown={(event) => {
+        if (!onStrokeStart || event.button !== 0 || pointerIdRef.current !== null) {
+          return;
+        }
+        pointerIdRef.current = event.pointerId;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        onStrokeStart(pointFromPointer(event));
+      }}
+      onPointerMove={(event) => {
+        if (!onStrokePoint || pointerIdRef.current !== event.pointerId) return;
+        onStrokePoint(pointFromPointer(event));
+      }}
+      onPointerUp={finishPointer}
+      onPointerCancel={finishPointer}
+      className={cn(
+        "h-auto max-h-[220px] w-auto max-w-full rounded-md",
+        onStrokeStart && "cursor-crosshair touch-none select-none",
+      )}
     />
   );
 }
@@ -145,6 +211,12 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
     value: string;
   } | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [brushMode, setBrushMode] = useState<BrushMode>("remove");
+  const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
+  const [strokesState, setStrokesState] = useState<{
+    file: File;
+    items: BackgroundStroke[];
+  } | null>(null);
 
   useEffect(() => {
     if (!activeFile) return;
@@ -178,10 +250,21 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
   const loadingSource =
     activeFile !== null && !sourceLoaded && !sourceError;
 
-  const preview = useMemo(() => {
+  const activeStrokes =
+    activeFile && strokesState?.file === activeFile
+      ? strokesState.items
+      : EMPTY_STROKES;
+
+  const previewBaseMask = useMemo(() => {
     if (!sourceLoaded) return null;
+    return detectBackgroundMask(sourceLoaded.preview, { tolerance });
+  }, [sourceLoaded, tolerance]);
+
+  const preview = useMemo(() => {
+    if (!sourceLoaded || !previewBaseMask) return null;
     const source = sourceLoaded.preview;
-    const mask = detectBackgroundMask(source, { tolerance });
+    const mask = previewBaseMask.slice();
+    applyBackgroundStrokes(mask, source.width, source.height, activeStrokes);
     const alpha = buildAlphaMask(source, mask, feather);
     let replacement: BackgroundReplacement;
     if (replacementKind === "color") {
@@ -199,7 +282,8 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
     return compositeBackground(source, alpha, replacement);
   }, [
     sourceLoaded,
-    tolerance,
+    previewBaseMask,
+    activeStrokes,
     feather,
     replacementKind,
     color,
@@ -260,6 +344,58 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
     }
   };
 
+  const handleStrokeStart = (point: BackgroundStrokePoint) => {
+    if (!activeFile) return;
+    const stroke: BackgroundStroke = {
+      mode: brushMode,
+      size: brushSize / 100,
+      points: [point],
+    };
+    setStrokesState((previous) => {
+      const items = previous?.file === activeFile ? previous.items : [];
+      return { file: activeFile, items: [...items, stroke] };
+    });
+  };
+
+  const handleStrokePoint = (point: BackgroundStrokePoint) => {
+    if (!activeFile) return;
+    setStrokesState((previous) => {
+      const items = previous?.file === activeFile ? previous.items : [];
+      const last = items.at(-1);
+      if (!last) return previous;
+      const tail = last.points.at(-1);
+      if (tail && Math.hypot(point.x - tail.x, point.y - tail.y) < 0.0025) {
+        return previous;
+      }
+      return {
+        file: activeFile,
+        items: [
+          ...items.slice(0, -1),
+          { ...last, points: [...last.points, point] },
+        ],
+      };
+    });
+  };
+
+  const handleUndoStroke = () => {
+    if (!activeFile) return;
+    setStrokesState((previous) => {
+      if (
+        !previous ||
+        previous.file !== activeFile ||
+        previous.items.length === 0
+      ) {
+        return previous;
+      }
+      return { file: activeFile, items: previous.items.slice(0, -1) };
+    });
+  };
+
+  const handleClearStrokes = () => {
+    if (!activeFile) return;
+    setStrokesState({ file: activeFile, items: [] });
+  };
+
   const handleExport = async () => {
     if (!sourceLoaded) return;
     setExporting(true);
@@ -267,6 +403,7 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
     try {
       const { image } = sourceLoaded;
       const mask = detectBackgroundMask(image, { tolerance });
+      applyBackgroundStrokes(mask, image.width, image.height, activeStrokes);
       const alpha = buildAlphaMask(image, mask, feather);
       let replacement: BackgroundReplacement;
       if (replacementKind === "color") {
@@ -401,7 +538,11 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
                   <span className="text-[11px]">Reading image…</span>
                 </div>
               ) : preview ? (
-                <PreviewCanvas image={preview} />
+                <PreviewCanvas
+                  image={preview}
+                  onStrokeStart={handleStrokeStart}
+                  onStrokePoint={handleStrokePoint}
+                />
               ) : null}
             </div>
           </div>
@@ -411,8 +552,8 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
       {sourceLoaded ? (
         <>
           <PanelSection
-            title="Background removal"
-            description="Floods from the frame edge using a color tolerance, like a magic wand on the backdrop."
+            title="Automatic background removal"
+            description="Starts automatically: floods from the frame edge using a color tolerance, like a magic wand on the backdrop."
           >
             <RangeField
               label="Tolerance"
@@ -433,6 +574,67 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
               Works best on solid or near-solid backgrounds. Images that already
               have transparent edges keep their existing cutout.
             </InlineNote>
+          </PanelSection>
+
+          <PanelSection
+            title="Manual touch-up"
+            description="Drag on the preview above to mark extra areas to remove, or switch to restore to bring original pixels back."
+          >
+            <Segmented
+              label="Brush action"
+              value={brushMode}
+              onChange={setBrushMode}
+              options={[
+                {
+                  value: "remove",
+                  label: "Remove area",
+                  icon: <EraserIcon className="size-3.5" aria-hidden="true" />,
+                },
+                {
+                  value: "restore",
+                  label: "Restore area",
+                  icon: (
+                    <RotateCcwIcon className="size-3.5" aria-hidden="true" />
+                  ),
+                },
+              ]}
+            />
+            <RangeField
+              label="Brush size"
+              value={brushSize}
+              min={2}
+              max={30}
+              step={1}
+              format={(value) => `${value}%`}
+              onValueChange={setBrushSize}
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-muted-foreground">
+                {activeStrokes.length === 0
+                  ? "No brush edits yet."
+                  : `${pluralize(activeStrokes.length, "brush stroke")} applied.`}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="xs"
+                  disabled={activeStrokes.length === 0}
+                  onClick={handleUndoStroke}
+                >
+                  <Undo2Icon aria-hidden="true" />
+                  Undo
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={activeStrokes.length === 0}
+                  onClick={handleClearStrokes}
+                >
+                  <Trash2Icon aria-hidden="true" />
+                  Clear
+                </Button>
+              </div>
+            </div>
           </PanelSection>
 
           <PanelSection title="Replace background">

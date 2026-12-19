@@ -198,6 +198,98 @@ export function detectBackgroundMask(
   return mask;
 }
 
+/** A brush touch-up stroke drawn on the preview in normalized coordinates. */
+export interface BackgroundStrokePoint {
+  /** 0..1 across the image width. */
+  x: number;
+  /** 0..1 across the image height. */
+  y: number;
+}
+
+export type BackgroundStrokeMode = "remove" | "restore";
+
+export interface BackgroundStroke {
+  mode: BackgroundStrokeMode;
+  /** Brush diameter as a fraction of the image's longer side. */
+  size: number;
+  points: readonly BackgroundStrokePoint[];
+}
+
+function paintDisc(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  centerX: number,
+  centerY: number,
+  radius: number,
+  value: 0 | 1,
+): void {
+  const minX = Math.max(0, Math.floor(centerX - radius));
+  const maxX = Math.min(width - 1, Math.ceil(centerX + radius));
+  const minY = Math.max(0, Math.floor(centerY - radius));
+  const maxY = Math.min(height - 1, Math.ceil(centerY + radius));
+  const radiusSq = radius * radius;
+  for (let y = minY; y <= maxY; y += 1) {
+    const dy = y + 0.5 - centerY;
+    for (let x = minX; x <= maxX; x += 1) {
+      const dx = x + 0.5 - centerX;
+      if (dx * dx + dy * dy <= radiusSq) {
+        mask[y * width + x] = value;
+      }
+    }
+  }
+}
+
+/**
+ * Applies manual brush strokes on top of a background mask: "remove" strokes
+ * mark painted areas as background (1), "restore" strokes mark them as subject
+ * (0). Strokes use normalized coordinates and proportional brush sizes so the
+ * same edits apply to the preview and the full-resolution export.
+ */
+export function applyBackgroundStrokes(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  strokes: readonly BackgroundStroke[],
+): void {
+  if (width <= 0 || height <= 0) return;
+  const longest = Math.max(width, height);
+
+  for (const stroke of strokes) {
+    if (stroke.points.length === 0) continue;
+    const value: 0 | 1 = stroke.mode === "remove" ? 1 : 0;
+    const radius = Math.max(0.5, (stroke.size * longest) / 2);
+    const spacing = Math.max(0.5, radius / 2);
+
+    let previous: BackgroundStrokePoint | null = null;
+    for (const point of stroke.points) {
+      const centerX = point.x * width;
+      const centerY = point.y * height;
+      paintDisc(mask, width, height, centerX, centerY, radius, value);
+
+      if (previous) {
+        const fromX = previous.x * width;
+        const fromY = previous.y * height;
+        const distance = Math.hypot(centerX - fromX, centerY - fromY);
+        const steps = Math.floor(distance / spacing);
+        for (let step = 1; step < steps; step += 1) {
+          const t = step / steps;
+          paintDisc(
+            mask,
+            width,
+            height,
+            fromX + (centerX - fromX) * t,
+            fromY + (centerY - fromY) * t,
+            radius,
+            value,
+          );
+        }
+      }
+      previous = point;
+    }
+  }
+}
+
 /**
  * Converts a binary mask into per-pixel subject alpha (0..255). With feather
  * on, subject pixels touching the background fade gently for smoother edges.

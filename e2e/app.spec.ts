@@ -733,6 +733,98 @@ test.describe("landing and workspace", () => {
     expect(jpg.pixels[0]?.[2]).toBeGreaterThan(240);
   });
 
+  test("auto-removes a background and brushes areas to remove or restore", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+    const canvas = page.getByRole("img", { name: "Background preview" });
+    await expect(canvas).toBeVisible();
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    const pointOnCanvas = async (x: number, y: number) => {
+      await canvas.scrollIntoViewIfNeeded();
+      const box = await canvas.boundingBox();
+      if (!box) throw new Error("Missing preview canvas box");
+      return { x: box.x + box.width * x, y: box.y + box.height * y };
+    };
+
+    // Remove area brush: click the middle of the subject.
+    const center = await pointOnCanvas(0.5, 0.5);
+    await page.mouse.click(center.x, center.y);
+    await expect
+      .poll(() => previewPixel(page, 80, 60))
+      .toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 95, 60)).toEqual([17, 24, 39, 255]);
+    await expect(page.getByText("1 brush stroke applied.")).toBeVisible();
+
+    // Restore area brush: drag across the removed backdrop.
+    await page
+      .getByRole("group", { name: "Brush action" })
+      .getByRole("button", { name: "Restore area" })
+      .click();
+    const start = await pointOnCanvas(0.1, 0.1);
+    const end = await pointOnCanvas(0.3, 0.1);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 12 });
+    await page.mouse.up();
+    await expect
+      .poll(() => previewPixel(page, 32, 12))
+      .toEqual([255, 255, 255, 255]);
+    expect(await previewPixel(page, 60, 12)).toEqual([0, 0, 0, 0]);
+
+    // Undo removes the restore stroke; Clear resets all brush edits.
+    await page
+      .getByRole("button", { name: "Undo", exact: true })
+      .filter({ hasText: "Undo" })
+      .click();
+    await expect.poll(() => previewPixel(page, 32, 12)).toEqual([0, 0, 0, 0]);
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await expect
+      .poll(() => previewPixel(page, 80, 60))
+      .toEqual([17, 24, 39, 255]);
+    await expect(page.getByText("No brush edits yet.")).toBeVisible();
+
+    // Redo both edits and export PNG; full-res export matches the preview.
+    await page
+      .getByRole("group", { name: "Brush action" })
+      .getByRole("button", { name: "Remove area" })
+      .click();
+    const centerAgain = await pointOnCanvas(0.5, 0.5);
+    await page.mouse.click(centerAgain.x, centerAgain.y);
+    await page
+      .getByRole("group", { name: "Brush action" })
+      .getByRole("button", { name: "Restore area" })
+      .click();
+    const startAgain = await pointOnCanvas(0.1, 0.1);
+    const endAgain = await pointOnCanvas(0.3, 0.1);
+    await page.mouse.move(startAgain.x, startAgain.y);
+    await page.mouse.down();
+    await page.mouse.move(endAgain.x, endAgain.y, { steps: 12 });
+    await page.mouse.up();
+    await expect
+      .poll(() => previewPixel(page, 32, 12))
+      .toEqual([255, 255, 255, 255]);
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download PNG image" }).click();
+    const download = await downloadPromise;
+    const filePath = await download.path();
+    if (!filePath) throw new Error("PNG download had no path");
+    const png = await sampleImagePixels(page, await readFile(filePath), [
+      { x: 80, y: 60 },
+      { x: 32, y: 12 },
+      { x: 95, y: 60 },
+    ]);
+    expect(png.width).toBe(160);
+    expect(png.height).toBe(120);
+    expect(png.pixels[0]).toEqual([0, 0, 0, 0]);
+    expect(png.pixels[1]).toEqual([255, 255, 255, 255]);
+    expect(png.pixels[2]).toEqual([17, 24, 39, 255]);
+  });
+
   test("fills a form without flattening", async ({ page }) => {
     await upload(page, ["sample-form.pdf"]);
     await page

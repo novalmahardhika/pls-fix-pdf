@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyBackgroundStrokes,
   buildAlphaMask,
   compositeBackground,
   detectBackgroundMask,
@@ -218,6 +219,68 @@ describe("compositeBackground", () => {
     expect(at(result, 0, 1)[0]).toBe(220);
     expect(at(result, 2, 1)[0]).toBe(220);
     expect(at(result, 0, 2)[3]).toBe(0);
+  });
+});
+
+describe("applyBackgroundStrokes", () => {
+  it("marks a circular area as removed", () => {
+    const width = 20;
+    const height = 10;
+    const mask = new Uint8Array(width * height);
+    applyBackgroundStrokes(mask, width, height, [
+      { mode: "remove", size: 0.5, points: [{ x: 0.5, y: 0.5 }] },
+    ]);
+    // Diameter is 50% of the 20px longer side -> 10px, radius 5 around (10, 5).
+    expect(mask[5 * width + 10]).toBe(1);
+    expect(mask[9 * width + 10]).toBe(1);
+    expect(mask[5 * width + 15]).toBe(0);
+    expect(mask[0]).toBe(0);
+  });
+
+  it("restores painted subject pixels back to the background mask", () => {
+    const width = 20;
+    const height = 10;
+    const mask = new Uint8Array(width * height).fill(1);
+    applyBackgroundStrokes(mask, width, height, [
+      { mode: "restore", size: 0.4, points: [{ x: 0.5, y: 0.5 }] },
+    ]);
+    expect(mask[5 * width + 10]).toBe(0);
+    expect(mask[0]).toBe(1);
+  });
+
+  it("interpolates points into a continuous stroke", () => {
+    const width = 40;
+    const height = 20;
+    const mask = new Uint8Array(width * height);
+    applyBackgroundStrokes(mask, width, height, [
+      {
+        mode: "remove",
+        size: 0.15,
+        points: [
+          { x: 0.15, y: 0.5 },
+          { x: 0.85, y: 0.5 },
+        ],
+      },
+    ]);
+    for (const x of [6, 15, 20, 25, 34]) {
+      expect(mask[10 * width + x]).toBe(1);
+    }
+    expect(mask[0]).toBe(0);
+  });
+
+  it("applies strokes in order and keeps coordinates proportional on tall images", () => {
+    const width = 10;
+    const height = 30;
+    const mask = new Uint8Array(width * height);
+    applyBackgroundStrokes(mask, width, height, [
+      { mode: "remove", size: 0.2, points: [{ x: 0.5, y: 0.25 }] },
+      { mode: "restore", size: 0.2, points: [{ x: 0.5, y: 0.25 }] },
+      { mode: "remove", size: 0.2, points: [{ x: 0.5, y: 0.75 }] },
+    ]);
+    expect(mask[7 * width + 5]).toBe(0);
+    expect(mask[22 * width + 5]).toBe(1);
+    expect(mask[22 * width + 0]).toBe(0);
+    expect(mask[0]).toBe(0);
   });
 });
 
