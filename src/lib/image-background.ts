@@ -247,6 +247,8 @@ export interface BackgroundPolygon {
   kind: "polygon";
   mode: BackgroundStrokeMode;
   points: readonly BackgroundStrokePoint[];
+  /** Corner radius as a fraction of the image's longer side; 0 keeps sharp corners. */
+  cornerRadius: number;
 }
 
 /** One manual selection shape, staged in order before it is applied. */
@@ -323,6 +325,97 @@ function paintStroke(
   }
 }
 
+const ROUNDED_CORNER_SEGMENTS = 8;
+
+/**
+ * Rounds the corners of a polygon lasso using quadratic curves between points
+ * set back from each vertex. `cornerRadius` is a fraction of the image's longer
+ * side, so preview and export produce the same normalized outline. Sharp
+ * polygons and degenerate corners return the original vertices.
+ */
+export function buildRoundedPolygonPoints(
+  points: readonly BackgroundStrokePoint[],
+  width: number,
+  height: number,
+  cornerRadius: number,
+): BackgroundStrokePoint[] {
+  if (
+    points.length < 3 ||
+    cornerRadius <= 0 ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return points.map((point) => ({ x: point.x, y: point.y }));
+  }
+
+  const radius = cornerRadius * Math.max(width, height);
+  const rounded: BackgroundStrokePoint[] = [];
+  const total = points.length;
+
+  for (let index = 0; index < total; index += 1) {
+    const current = points[index];
+    const previous = points[(index - 1 + total) % total];
+    const next = points[(index + 1) % total];
+    if (!current) continue;
+    if (!previous || !next) {
+      rounded.push({ x: current.x, y: current.y });
+      continue;
+    }
+
+    const centerX = current.x * width;
+    const centerY = current.y * height;
+    const previousX = previous.x * width;
+    const previousY = previous.y * height;
+    const nextX = next.x * width;
+    const nextY = next.y * height;
+    const previousDx = previousX - centerX;
+    const previousDy = previousY - centerY;
+    const nextDx = nextX - centerX;
+    const nextDy = nextY - centerY;
+    const previousLength = Math.hypot(previousDx, previousDy);
+    const nextLength = Math.hypot(nextDx, nextDy);
+
+    if (previousLength < 1e-6 || nextLength < 1e-6) {
+      rounded.push({ x: current.x, y: current.y });
+      continue;
+    }
+
+    const offset = Math.min(
+      radius,
+      previousLength / 2,
+      nextLength / 2,
+    );
+    if (offset <= 1e-6) {
+      rounded.push({ x: current.x, y: current.y });
+      continue;
+    }
+
+    const startX = centerX + (previousDx / previousLength) * offset;
+    const startY = centerY + (previousDy / previousLength) * offset;
+    const endX = centerX + (nextDx / nextLength) * offset;
+    const endY = centerY + (nextDy / nextLength) * offset;
+
+    for (let step = 0; step <= ROUNDED_CORNER_SEGMENTS; step += 1) {
+      const t = step / ROUNDED_CORNER_SEGMENTS;
+      const inverse = 1 - t;
+      rounded.push({
+        x:
+          (inverse * inverse * startX +
+            2 * inverse * t * centerX +
+            t * t * endX) /
+          width,
+        y:
+          (inverse * inverse * startY +
+            2 * inverse * t * centerY +
+            t * t * endY) /
+          height,
+      });
+    }
+  }
+
+  return rounded;
+}
+
 /**
  * Rasterizes a closed polygon with an even-odd scanline fill using pixel
  * centers, so self-intersections and holes behave like a standard lasso.
@@ -335,7 +428,13 @@ function fillPolygon(
 ): void {
   if (polygon.points.length < 3) return;
   const value: 0 | 1 = polygon.mode === "add" ? 1 : 0;
-  const vertices = polygon.points.map((point) => ({
+  const roundedPoints = buildRoundedPolygonPoints(
+    polygon.points,
+    width,
+    height,
+    polygon.cornerRadius,
+  );
+  const vertices = roundedPoints.map((point) => ({
     x: Math.max(0, Math.min(width, point.x * width)),
     y: Math.max(0, Math.min(height, point.y * height)),
   }));

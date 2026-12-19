@@ -69,6 +69,7 @@ describe("useBackgroundStore manual selection", () => {
     expect(store().pendingSelections[0]).toEqual({
       kind: "polygon",
       mode: "add",
+      cornerRadius: 0,
       points: [
         { x: 0.2, y: 0.2 },
         { x: 0.4, y: 0.2 },
@@ -82,6 +83,35 @@ describe("useBackgroundStore manual selection", () => {
     expect(applied.edits[0]?.selections[0]).toMatchObject({
       kind: "polygon",
       mode: "add",
+    });
+  });
+
+  it("stages rounded polygon lasso corners from the current radius setting", () => {
+    const store = () => useBackgroundStore.getState();
+    store().setSelectionTool("lasso");
+    expect(store().lassoRoundCorners).toBe(false);
+    expect(store().lassoCornerRadius).toBe(12);
+
+    store().addPolygonPoint({ x: 0.2, y: 0.2 });
+    store().addPolygonPoint({ x: 0.8, y: 0.2 });
+    store().addPolygonPoint({ x: 0.8, y: 0.8 });
+    store().addPolygonPoint({ x: 0.2, y: 0.8 });
+    store().setLassoRoundCorners(true);
+    store().setLassoCornerRadius(18);
+    expect(store().closePolygon()).toBe(true);
+    expect(store().pendingSelections[0]).toMatchObject({
+      kind: "polygon",
+      cornerRadius: 0.18,
+    });
+
+    store().setLassoRoundCorners(false);
+    store().addPolygonPoint({ x: 0.1, y: 0.1 });
+    store().addPolygonPoint({ x: 0.3, y: 0.1 });
+    store().addPolygonPoint({ x: 0.3, y: 0.3 });
+    expect(store().closePolygon()).toBe(true);
+    expect(store().pendingSelections[1]).toMatchObject({
+      kind: "polygon",
+      cornerRadius: 0,
     });
   });
 

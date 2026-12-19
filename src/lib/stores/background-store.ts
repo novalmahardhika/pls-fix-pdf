@@ -37,6 +37,9 @@ function createInitialState() {
     selectionTool: "brush" as BackgroundSelectionTool,
     brushMode: "select" as BackgroundBrushMode,
     brushSize: DEFAULT_BRUSH_SIZE,
+    lassoRoundCorners: false,
+    /** Corner radius as a percentage of the image's longer side. */
+    lassoCornerRadius: 12,
     /** Selected brush strokes and closed polygons waiting to be applied. */
     pendingSelections: [] as BackgroundSelection[],
     /** Points of a polygon lasso currently being placed. */
@@ -72,6 +75,8 @@ interface BackgroundActions {
   setSelectionTool: (tool: BackgroundSelectionTool) => void;
   setBrushMode: (mode: BackgroundBrushMode) => void;
   setBrushSize: (size: number) => void;
+  setLassoRoundCorners: (rounded: boolean) => void;
+  setLassoCornerRadius: (size: number) => void;
   beginStroke: (point: BackgroundStrokePoint) => boolean;
   extendStroke: (point: BackgroundStrokePoint) => void;
   addPolygonPoint: (point: BackgroundStrokePoint) => boolean;
@@ -146,6 +151,8 @@ export const useBackgroundStore = create<BackgroundState>()((set, get) => ({
   },
 
   setBrushSize: (brushSize) => set({ brushSize }),
+  setLassoRoundCorners: (lassoRoundCorners) => set({ lassoRoundCorners }),
+  setLassoCornerRadius: (lassoCornerRadius) => set({ lassoCornerRadius }),
 
   beginStroke: (point) => {
     const { selectionTool, brushMode, brushSize, pendingSelections } = get();
@@ -200,6 +207,8 @@ export const useBackgroundStore = create<BackgroundState>()((set, get) => ({
       brushMode,
       draftPolygon,
       pendingSelections,
+      lassoRoundCorners,
+      lassoCornerRadius,
     } = get();
     if (selectionTool !== "lasso" || draftPolygon.length < 3) return false;
     if (
@@ -213,6 +222,7 @@ export const useBackgroundStore = create<BackgroundState>()((set, get) => ({
       kind: "polygon",
       mode: brushMode === "select" ? "add" : "subtract",
       points: draftPolygon,
+      cornerRadius: lassoRoundCorners ? lassoCornerRadius / 100 : 0,
     };
     set({
       pendingSelections: [...pendingSelections, polygon],

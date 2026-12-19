@@ -1157,6 +1157,87 @@ test.describe("landing and workspace", () => {
     expect(png.pixels[2]).toEqual([255, 255, 255, 255]);
   });
 
+  test("rounds polygon lasso corners for background removal and export", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+    const canvas = page.getByRole("img", { name: "Background preview" });
+    await expect(canvas).toBeVisible();
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+
+    const clickPoint = async (x: number, y: number) => {
+      const box = await canvas.boundingBox();
+      if (!box) throw new Error("Missing preview canvas box");
+      await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+    };
+
+    await page
+      .getByRole("group", { name: "Selection tool" })
+      .getByRole("button", { name: "Polygonal lasso", exact: true })
+      .click();
+    const roundCorners = page.getByRole("switch", {
+      name: "Round corners",
+    });
+    await expect(roundCorners).not.toBeChecked();
+    await expect(page.getByText("Corner radius", { exact: true })).toBeHidden();
+    await roundCorners.click();
+    await expect(roundCorners).toBeChecked();
+    await expect(page.getByText("Corner radius", { exact: true })).toBeVisible();
+    await expect(page.getByText("12%", { exact: true })).toBeVisible();
+
+    // Increase the corner radius with the keyboard, then draw a polygon that
+    // covers part of the subject. The rounded corner should exclude (49, 37)
+    // while keeping the middle of the left edge at (52, 60) selected.
+    await page.getByRole("slider").last().focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByText("13%", { exact: true })).toBeVisible();
+
+    await clickPoint(0.3, 0.3);
+    await clickPoint(0.7, 0.3);
+    await clickPoint(0.7, 0.7);
+    await clickPoint(0.3, 0.7);
+    await page
+      .getByRole("button", { name: "Finish polygon", exact: true })
+      .click();
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    await expect
+      .poll(() => previewOverlayAlpha(page, 52, 60))
+      .toBeGreaterThan(50);
+    expect(await previewOverlayAlpha(page, 49, 37)).toBe(0);
+    expect(await previewPixel(page, 52, 60)).toEqual([17, 24, 39, 255]);
+    expect(await previewPixel(page, 49, 37)).toEqual([17, 24, 39, 255]);
+
+    await page
+      .getByRole("button", { name: "Remove selected", exact: true })
+      .click();
+    await expect
+      .poll(() => previewPixel(page, 52, 60))
+      .toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 49, 37)).toEqual([17, 24, 39, 255]);
+    expect(await previewPixel(page, 115, 60)).toEqual([17, 24, 39, 255]);
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download PNG image" }).click();
+    const download = await downloadPromise;
+    const filePath = await download.path();
+    if (!filePath) throw new Error("PNG download had no path");
+    const png = await sampleImagePixels(page, await readFile(filePath), [
+      { x: 52, y: 60 },
+      { x: 49, y: 37 },
+      { x: 115, y: 60 },
+    ]);
+    expect(png.width).toBe(160);
+    expect(png.height).toBe(120);
+    expect(png.pixels[0]).toEqual([0, 0, 0, 0]);
+    expect(png.pixels[1]).toEqual([17, 24, 39, 255]);
+    expect(png.pixels[2]).toEqual([17, 24, 39, 255]);
+  });
+
   test("fills a form without flattening", async ({ page }) => {
     await upload(page, ["sample-form.pdf"]);
     await page

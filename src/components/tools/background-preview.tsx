@@ -11,6 +11,7 @@ import {
 import { cn } from "cn";
 
 import {
+  buildRoundedPolygonPoints,
   composeBackground,
   createBackgroundReplacement,
   type BackgroundPolygon,
@@ -63,12 +64,19 @@ function tracePolygon(
   width: number,
   height: number,
   points: readonly BackgroundStrokePoint[],
+  cornerRadius: number,
 ): boolean {
-  const first = points[0];
+  const rounded = buildRoundedPolygonPoints(
+    points,
+    width,
+    height,
+    cornerRadius,
+  );
+  const first = rounded[0];
   if (!first) return false;
   context.beginPath();
   context.moveTo(first.x * width, first.y * height);
-  for (const point of points.slice(1)) {
+  for (const point of rounded.slice(1)) {
     context.lineTo(point.x * width, point.y * height);
   }
   context.closePath();
@@ -122,7 +130,15 @@ function drawSelectionShapes(
       continue;
     }
 
-    if (tracePolygon(context, width, height, selection.points)) {
+    if (
+      tracePolygon(
+        context,
+        width,
+        height,
+        selection.points,
+        selection.cornerRadius,
+      )
+    ) {
       context.fill();
     }
   }
@@ -174,6 +190,12 @@ export function BackgroundLiveCanvas({
   const selectionTool = useBackgroundStore((state) => state.selectionTool);
   const brushMode = useBackgroundStore((state) => state.brushMode);
   const brushSize = useBackgroundStore((state) => state.brushSize);
+  const lassoRoundCorners = useBackgroundStore(
+    (state) => state.lassoRoundCorners,
+  );
+  const lassoCornerRadius = useBackgroundStore(
+    (state) => state.lassoCornerRadius,
+  );
   const beginStroke = useBackgroundStore((state) => state.beginStroke);
   const extendStroke = useBackgroundStore((state) => state.extendStroke);
 
@@ -230,6 +252,9 @@ export function BackgroundLiveCanvas({
       color,
     );
 
+    const draftCornerRadius = lassoRoundCorners
+      ? lassoCornerRadius / 100
+      : 0;
     const previewPoints =
       hoverPoint && draftPolygon.length > 0
         ? [...draftPolygon, hoverPoint]
@@ -239,6 +264,7 @@ export function BackgroundLiveCanvas({
         kind: "polygon",
         mode: brushMode === "select" ? "add" : "subtract",
         points: previewPoints,
+        cornerRadius: draftCornerRadius,
       };
       drawSelectionShapes(maskContext, mask.width, mask.height, [draft], color);
     }
@@ -259,11 +285,17 @@ export function BackgroundLiveCanvas({
       context.lineJoin = "round";
       context.setLineDash([lineWidth * 3, lineWidth * 2]);
 
-      const first = previewPoints[0];
+      const outlinePoints = buildRoundedPolygonPoints(
+        previewPoints,
+        overlay.width,
+        overlay.height,
+        draftCornerRadius,
+      );
+      const first = outlinePoints[0];
       if (first) {
         context.beginPath();
         context.moveTo(first.x * overlay.width, first.y * overlay.height);
-        for (const point of previewPoints.slice(1)) {
+        for (const point of outlinePoints.slice(1)) {
           context.lineTo(point.x * overlay.width, point.y * overlay.height);
         }
         if (previewPoints.length >= 3) context.closePath();
@@ -286,7 +318,14 @@ export function BackgroundLiveCanvas({
       });
       context.restore();
     }
-  }, [pendingSelections, draftPolygon, hoverPoint, brushMode]);
+  }, [
+    pendingSelections,
+    draftPolygon,
+    hoverPoint,
+    brushMode,
+    lassoRoundCorners,
+    lassoCornerRadius,
+  ]);
 
   useEffect(() => {
     if (draftPolygon.length === 0) return;

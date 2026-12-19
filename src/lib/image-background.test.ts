@@ -4,6 +4,7 @@ import {
   applyBackgroundEdits,
   applyBackgroundSelections,
   buildAlphaMask,
+  buildRoundedPolygonPoints,
   compositeBackground,
   detectBackgroundMask,
   flattenImage,
@@ -318,6 +319,7 @@ describe("applyBackgroundSelections", () => {
       {
         kind: "polygon",
         mode: "add",
+        cornerRadius: 0,
         points: [
           { x: 0.25, y: 0.25 },
           { x: 0.75, y: 0.25 },
@@ -345,9 +347,19 @@ describe("applyBackgroundSelections", () => {
       { x: from, y: to },
     ];
     applyBackgroundSelections(mask, width, height, [
-      { kind: "polygon", mode: "add", points: square(0, 1) },
-      { kind: "polygon", mode: "subtract", points: square(0.3, 0.7) },
-      { kind: "polygon", mode: "add", points: square(0.4, 0.6) },
+      { kind: "polygon", mode: "add", cornerRadius: 0, points: square(0, 1) },
+      {
+        kind: "polygon",
+        mode: "subtract",
+        cornerRadius: 0,
+        points: square(0.3, 0.7),
+      },
+      {
+        kind: "polygon",
+        mode: "add",
+        cornerRadius: 0,
+        points: square(0.4, 0.6),
+      },
     ]);
 
     expect(mask[0]).toBe(1);
@@ -356,6 +368,54 @@ describe("applyBackgroundSelections", () => {
     // The final add polygon restored the center of that hole.
     expect(mask[4 * width + 4]).toBe(1);
     expect(mask[5 * width + 5]).toBe(1);
+  });
+
+  it("rounds polygon corners without changing the center", () => {
+    const width = 20;
+    const height = 20;
+    const points = [
+      { x: 0.2, y: 0.2 },
+      { x: 0.8, y: 0.2 },
+      { x: 0.8, y: 0.8 },
+      { x: 0.2, y: 0.8 },
+    ];
+    const sharp = new Uint8Array(width * height);
+    const rounded = new Uint8Array(width * height);
+    applyBackgroundSelections(sharp, width, height, [
+      { kind: "polygon", mode: "add", cornerRadius: 0, points },
+    ]);
+    applyBackgroundSelections(rounded, width, height, [
+      { kind: "polygon", mode: "add", cornerRadius: 0.2, points },
+    ]);
+
+    // The sharp polygon reaches into the corner; the rounded one cuts it off.
+    expect(sharp[4 * width + 4]).toBe(1);
+    expect(rounded[4 * width + 4]).toBe(0);
+    // The edge midpoint and center remain selected when rounded.
+    expect(rounded[4 * width + 10]).toBe(1);
+    expect(rounded[10 * width + 10]).toBe(1);
+  });
+
+  it("builds rounded outlines that stay normalized at different resolutions", () => {
+    const points = [
+      { x: 0.2, y: 0.2 },
+      { x: 0.8, y: 0.2 },
+      { x: 0.8, y: 0.8 },
+      { x: 0.2, y: 0.8 },
+    ];
+    const small = buildRoundedPolygonPoints(points, 20, 20, 0.2);
+    const large = buildRoundedPolygonPoints(points, 200, 200, 0.2);
+    expect(small.length).toBeGreaterThan(points.length);
+    expect(large).toHaveLength(small.length);
+    small.forEach((point, index) => {
+      expect(point.x).toBeGreaterThanOrEqual(0);
+      expect(point.x).toBeLessThanOrEqual(1);
+      expect(point.y).toBeGreaterThanOrEqual(0);
+      expect(point.y).toBeLessThanOrEqual(1);
+      expect(point.x).toBeCloseTo(large[index]?.x ?? -1, 6);
+      expect(point.y).toBeCloseTo(large[index]?.y ?? -1, 6);
+    });
+    expect(buildRoundedPolygonPoints(points, 20, 20, 0)).toEqual(points);
   });
 });
 
@@ -450,13 +510,23 @@ describe("applyBackgroundEdits", () => {
       {
         action: "remove",
         selections: [
-          { kind: "polygon", mode: "add", points: square(0.2, 0.8) },
+          {
+            kind: "polygon",
+            mode: "add",
+            cornerRadius: 0,
+            points: square(0.2, 0.8),
+          },
         ],
       },
       {
         action: "restore",
         selections: [
-          { kind: "polygon", mode: "add", points: square(0.4, 0.6) },
+          {
+            kind: "polygon",
+            mode: "add",
+            cornerRadius: 0,
+            points: square(0.4, 0.6),
+          },
         ],
       },
     ]);

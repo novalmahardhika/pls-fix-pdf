@@ -410,7 +410,24 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
                 onValueChange={background.setBrushSize}
               />
             ) : (
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-3">
+                <ToggleField
+                  label="Round corners"
+                  description="Smooth lasso corners into rounded curves."
+                  checked={background.lassoRoundCorners}
+                  onCheckedChange={background.setLassoRoundCorners}
+                />
+                {background.lassoRoundCorners ? (
+                  <RangeField
+                    label="Corner radius"
+                    value={background.lassoCornerRadius}
+                    min={2}
+                    max={40}
+                    step={1}
+                    format={(value) => `${value}%`}
+                    onValueChange={background.setLassoCornerRadius}
+                  />
+                ) : null}
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
                   {draftPointCount > 0
                     ? draftPointCount >= 3
