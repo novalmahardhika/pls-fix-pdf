@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
+import { BackgroundStage } from "@/components/app/background-stage";
 import { InspectorAside, InspectorSheet } from "@/components/app/inspector";
 import { PageGrid } from "@/components/app/page-grid";
 import { ProcessingOverlay } from "@/components/app/processing-overlay";
@@ -10,6 +11,7 @@ import { TopBar } from "@/components/app/top-bar";
 import { useWorkspaceShortcuts } from "@/hooks/use-shortcuts";
 import { destroyPdfDocument } from "@/lib/pdf/pdfjs";
 import { useDocumentsStore } from "@/lib/stores/documents-store";
+import { useEditorStore } from "@/lib/stores/editor-store";
 
 function useSourceCleanup() {
   const sources = useDocumentsStore((state) => state.sources);
@@ -27,13 +29,14 @@ function useSourceCleanup() {
 export function Workspace() {
   useWorkspaceShortcuts();
   useSourceCleanup();
+  const activeTool = useEditorStore((state) => state.activeTool);
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden animate-in fade-in-0 duration-200">
       <TopBar />
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <ToolRail />
-        <PageGrid />
+        {activeTool === "background" ? <BackgroundStage /> : <PageGrid />}
         <InspectorAside />
       </div>
       <InspectorSheet />

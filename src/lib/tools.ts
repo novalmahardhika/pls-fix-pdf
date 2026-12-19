@@ -5,6 +5,7 @@ import {
   Hash,
   LayoutGrid,
   Minimize2,
+  Palette,
   PenLine,
   Scissors,
   Stamp,
@@ -85,6 +86,14 @@ export const TOOLS: readonly ToolMeta[] = [
     description:
       "Fill PDF form fields, flatten them if needed, and place your signature on any page.",
     icon: PenLine,
+  },
+  {
+    id: "background",
+    name: "Background",
+    tagline: "Remove or replace image backgrounds",
+    description:
+      "Automatically remove a solid image background, refine it with a brush or polygonal lasso with optional rounded corners in a large preview, and replace it with transparency, a solid color, or another image.",
+    icon: Palette,
   },
 ] as const;
 

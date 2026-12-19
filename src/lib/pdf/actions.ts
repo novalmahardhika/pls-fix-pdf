@@ -3,8 +3,15 @@
 import { toast } from "sonner";
 
 import { formatBytes, formatSizeChange, pluralize, sanitizeFileName } from "@/lib/format";
-import { downloadBytes, downloadZip } from "@/lib/download";
+import { downloadBlob, downloadBytes, downloadZip } from "@/lib/download";
 import { compressImageFile, normalizeImageFile } from "@/lib/images";
+import {
+  WHITE,
+  encodeImageBlob,
+  flattenImage,
+  type OutputImageFormat,
+} from "@/lib/image-background";
+import type { PixelBuffer } from "@/lib/pixels";
 import { parseDocx } from "@/lib/office/docx-reader";
 import { buildDocx } from "@/lib/office/docx-writer";
 import { extractWorkspaceTextLines } from "@/lib/office/pdf-extract";
@@ -534,6 +541,45 @@ export async function compressImages(options: {
   } finally {
     clearRenderCancellation(jobId);
     useProcessingStore.getState().finish();
+  }
+}
+
+const IMAGE_EXTENSION: Record<OutputImageFormat, string> = {
+  png: "png",
+  jpg: "jpg",
+  webp: "webp",
+};
+
+export async function exportBackgroundImage(options: {
+  image: PixelBuffer;
+  format: OutputImageFormat;
+  quality: number;
+  baseName: string;
+}): Promise<boolean> {
+  try {
+    const baseName = sanitizeFileName(options.baseName);
+    const image =
+      options.format === "jpg"
+        ? flattenImage(options.image, WHITE)
+        : options.image;
+    const blob = await encodeImageBlob(image, options.format, options.quality);
+    const fileName = `${baseName}.${IMAGE_EXTENSION[options.format]}`;
+
+    downloadBlob(blob, fileName);
+    useActivityStore.getState().record({
+      fileName,
+      tool: "background",
+      action: "Background replaced",
+      pageCount: 1,
+      size: blob.size,
+    });
+    toast.success("Image ready", {
+      description: `${fileName} · ${formatBytes(blob.size)}`,
+    });
+    return true;
+  } catch (error) {
+    reportError(error);
+    return false;
   }
 }
 

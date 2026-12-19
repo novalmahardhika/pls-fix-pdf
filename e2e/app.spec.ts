@@ -137,6 +137,72 @@ async function readDownloadedPdf(page: Page, buttonName: string | RegExp) {
   return { document: await PDFDocument.load(bytes), download };
 }
 
+async function previewPixel(page: Page, x: number, y: number) {
+  return page.getByRole("img", { name: "Background preview" }).evaluate(
+    (canvas, point) => {
+      const context = (canvas as HTMLCanvasElement).getContext("2d");
+      if (!context) throw new Error("Missing canvas context");
+      return Array.from(context.getImageData(point.x, point.y, 1, 1).data);
+    },
+    { x, y },
+  );
+}
+
+async function previewOverlayPixel(page: Page, x: number, y: number) {
+  return page.getByRole("img", { name: "Background preview" }).evaluate(
+    (canvas, point) => {
+      const overlay = canvas.nextElementSibling;
+      if (!(overlay instanceof HTMLCanvasElement)) {
+        throw new Error("Missing selection overlay canvas");
+      }
+      const context = overlay.getContext("2d");
+      if (!context) throw new Error("Missing overlay context");
+      return Array.from(
+        context.getImageData(point.x, point.y, 1, 1).data,
+      );
+    },
+    { x, y },
+  );
+}
+
+async function previewOverlayAlpha(page: Page, x: number, y: number) {
+  const pixel = await previewOverlayPixel(page, x, y);
+  return pixel[3] ?? 0;
+}
+
+async function sampleImagePixels(
+  page: Page,
+  bytes: Uint8Array,
+  points: Array<{ x: number; y: number }>,
+) {
+  const encoded = Buffer.from(bytes).toString("base64");
+  return page.evaluate(
+    async ({ base64, samples }) => {
+      const binary = atob(base64);
+      const data = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        data[index] = binary.charCodeAt(index);
+      }
+      const bitmap = await createImageBitmap(new Blob([data]));
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Missing canvas context");
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return {
+        width: canvas.width,
+        height: canvas.height,
+        pixels: samples.map(({ x, y }) =>
+          Array.from(context.getImageData(x, y, 1, 1).data),
+        ),
+      };
+    },
+    { base64: encoded, samples: points },
+  );
+}
+
 async function expectInViewport(locator: Locator, width: number) {
   await expect
     .poll(async () => {
@@ -514,6 +580,664 @@ test.describe("landing and workspace", () => {
     expect(draw.width / draw.height).toBeCloseTo(208 / 64, 1);
   });
 
+  test("removes an image background and replaces it with a solid color", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: /^Background/ }).click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles(fixture("background-photo.png"));
+
+    await expect(
+      page.getByRole("img", { name: "Background preview" }),
+    ).toBeVisible();
+    // Default replacement: the white paper is transparent, the subject stays.
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    await page
+      .getByRole("group", { name: "Background replacement" })
+      .getByRole("button", { name: "Color" })
+      .click();
+    await page
+      .getByRole("button", { name: "Use Brand blue background" })
+      .click();
+    await expect
+      .poll(() => previewPixel(page, 0, 0))
+      .toEqual([61, 53, 224, 255]);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download PNG image" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe(
+      "background-photo-background.png",
+    );
+    const filePath = await download.path();
+    if (!filePath) throw new Error("PNG download had no path");
+    const bytes = await readFile(filePath);
+    expect(Array.from(bytes.subarray(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    const image = await sampleImagePixels(page, bytes, [
+      { x: 0, y: 0 },
+      { x: 80, y: 60 },
+    ]);
+    expect(image.width).toBe(160);
+    expect(image.height).toBe(120);
+    expect(image.pixels[0]).toEqual([61, 53, 224, 255]);
+    expect(image.pixels[1]).toEqual([17, 24, 39, 255]);
+  });
+
+  test("replaces an image background with another image and exports JPG", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+    await expect(
+      page.getByRole("img", { name: "Background preview" }),
+    ).toBeVisible();
+
+    await page
+      .getByRole("group", { name: "Background replacement" })
+      .getByRole("button", { name: "Image" })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "Download PNG image" }),
+    ).toBeDisabled();
+
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Choose background image" }).click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles(fixture("backdrop.png"));
+    await expect
+      .poll(() => previewPixel(page, 0, 0))
+      .toEqual([16, 185, 129, 255]);
+    expect(await previewPixel(page, 159, 0)).toEqual([59, 130, 246, 255]);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    await page
+      .getByRole("group", { name: "Export format" })
+      .getByRole("button", { name: "JPG" })
+      .click();
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download JPG image" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe(
+      "background-photo-background.jpg",
+    );
+    const filePath = await download.path();
+    if (!filePath) throw new Error("JPG download had no path");
+    const bytes = await readFile(filePath);
+    expect(bytes[0]).toBe(0xff);
+    expect(bytes[1]).toBe(0xd8);
+    const image = await sampleImagePixels(page, bytes, [
+      { x: 0, y: 0 },
+      { x: 80, y: 60 },
+    ]);
+    expect(image.width).toBe(160);
+    expect(image.height).toBe(120);
+    const [red, green, blue, alpha] = image.pixels[0] ?? [];
+    expect(alpha).toBe(255);
+    expect(Math.abs((red ?? 0) - 16)).toBeLessThan(25);
+    expect(Math.abs((green ?? 0) - 185)).toBeLessThan(25);
+    expect(Math.abs((blue ?? 0) - 129)).toBeLessThan(25);
+    const [inkRed, inkGreen, inkBlue, inkAlpha] = image.pixels[1] ?? [];
+    expect(inkAlpha).toBe(255);
+    expect(Math.abs((inkRed ?? 0) - 17)).toBeLessThan(25);
+    expect(Math.abs((inkGreen ?? 0) - 24)).toBeLessThan(25);
+    expect(Math.abs((inkBlue ?? 0) - 39)).toBeLessThan(25);
+  });
+
+  test("exports transparent WebP and flattens transparency to white for JPG", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+    await expect(
+      page.getByRole("img", { name: "Background preview" }),
+    ).toBeVisible();
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+
+    const pngPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download PNG image" }).click();
+    const pngDownload = await pngPromise;
+    const pngPath = await pngDownload.path();
+    if (!pngPath) throw new Error("PNG download had no path");
+    const png = await sampleImagePixels(page, await readFile(pngPath), [
+      { x: 0, y: 0 },
+      { x: 80, y: 60 },
+    ]);
+    expect(png.pixels[0]).toEqual([0, 0, 0, 0]);
+    expect(png.pixels[1]).toEqual([17, 24, 39, 255]);
+
+    await page
+      .getByRole("group", { name: "Export format" })
+      .getByRole("button", { name: "WebP" })
+      .click();
+    const webpPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download WebP image" }).click();
+    const webpDownload = await webpPromise;
+    expect(webpDownload.suggestedFilename()).toBe(
+      "background-photo-background.webp",
+    );
+    const webpPath = await webpDownload.path();
+    if (!webpPath) throw new Error("WebP download had no path");
+    const webpBytes = await readFile(webpPath);
+    expect(webpBytes.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(webpBytes.subarray(8, 12).toString("ascii")).toBe("WEBP");
+    const webp = await sampleImagePixels(page, webpBytes, [
+      { x: 0, y: 0 },
+      { x: 80, y: 60 },
+    ]);
+    expect(webp.pixels[0]?.[3]).toBe(0);
+    const [webpRed, webpGreen, webpBlue, webpAlpha] = webp.pixels[1] ?? [];
+    expect(webpAlpha).toBe(255);
+    expect(Math.abs((webpRed ?? 0) - 17)).toBeLessThan(10);
+    expect(Math.abs((webpGreen ?? 0) - 24)).toBeLessThan(10);
+    expect(Math.abs((webpBlue ?? 0) - 39)).toBeLessThan(10);
+
+    await page
+      .getByRole("group", { name: "Export format" })
+      .getByRole("button", { name: "JPG" })
+      .click();
+    const jpgPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download JPG image" }).click();
+    const jpgDownload = await jpgPromise;
+    const jpgPath = await jpgDownload.path();
+    if (!jpgPath) throw new Error("JPG download had no path");
+    const jpg = await sampleImagePixels(page, await readFile(jpgPath), [
+      { x: 0, y: 0 },
+      { x: 80, y: 60 },
+    ]);
+    expect(jpg.pixels[0]?.[3]).toBe(255);
+    expect(jpg.pixels[0]?.[0]).toBeGreaterThan(240);
+    expect(jpg.pixels[0]?.[1]).toBeGreaterThan(240);
+    expect(jpg.pixels[0]?.[2]).toBeGreaterThan(240);
+  });
+
+  test("selects areas before applying removal or restore and exports the result", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+    const canvas = page.getByRole("img", { name: "Background preview" });
+    await expect(canvas).toBeVisible();
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    // The editable image lives in the main stage and starts much larger than
+    // the old compact panel preview, with zoom controls.
+    await expect
+      .poll(async () => (await canvas.boundingBox())?.width ?? 0)
+      .toBeGreaterThan(400);
+    const fitWidth = (await canvas.boundingBox())?.width ?? 0;
+    await page.getByRole("button", { name: "Zoom in preview" }).click();
+    await expect
+      .poll(async () => (await canvas.boundingBox())?.width ?? 0)
+      .toBeGreaterThan(fitWidth + 20);
+    await page.getByRole("button", { name: "Fit", exact: true }).click();
+    await expect
+      .poll(async () => Math.abs(((await canvas.boundingBox())?.width ?? 0) - fitWidth))
+      .toBeLessThan(2);
+
+    const pointOnCanvas = async (x: number, y: number) => {
+      const box = await canvas.boundingBox();
+      if (!box) throw new Error("Missing preview canvas box");
+      return { x: box.x + box.width * x, y: box.y + box.height * y };
+    };
+
+    const selectBrush = page
+      .getByRole("group", { name: "Selection action" })
+      .getByRole("button", { name: "Select area", exact: true });
+    const deselectBrush = page
+      .getByRole("group", { name: "Selection action" })
+      .getByRole("button", { name: "Deselect area", exact: true });
+    const removeSelected = page.getByRole("button", {
+      name: "Remove selected",
+      exact: true,
+    });
+    const restoreSelected = page.getByRole("button", {
+      name: "Restore selected",
+      exact: true,
+    });
+    const undoBrushEdit = page.getByRole("button", {
+      name: "Undo selection edit",
+    });
+    const downloadButton = page.getByRole("button", {
+      name: "Download PNG image",
+    });
+
+    // Select an area: it only highlights a pending selection, leaving pixels
+    // untouched until applied, and blocks export while pending.
+    const center = await pointOnCanvas(0.5, 0.5);
+    await page.mouse.click(center.x, center.y);
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBeGreaterThan(50);
+    const selectionTint = await previewOverlayPixel(page, 80, 60);
+    expect(selectionTint[0]).toBeGreaterThan(80);
+    expect(selectionTint[0]).toBeGreaterThan(selectionTint[2] ?? 0);
+    expect(await previewOverlayAlpha(page, 95, 60)).toBe(0);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+    await expect(removeSelected).toBeEnabled();
+    await expect(restoreSelected).toBeEnabled();
+    await expect(downloadButton).toBeDisabled();
+    await expect(
+      page.getByText("Apply or clear the selected area before downloading."),
+    ).toBeVisible();
+
+    // Deselect the same area to carve a hole out of the pending selection.
+    await deselectBrush.click();
+    await page.mouse.click(center.x, center.y);
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBe(0);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    // Select it again, then apply removal across every pending stroke at once.
+    await selectBrush.click();
+    await page.mouse.click(center.x, center.y);
+    await expect(
+      page.getByText(
+        "3 selections ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBeGreaterThan(50);
+    await removeSelected.click();
+    await expect
+      .poll(() => previewPixel(page, 80, 60))
+      .toEqual([0, 0, 0, 0]);
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBe(0);
+    expect(await previewPixel(page, 95, 60)).toEqual([17, 24, 39, 255]);
+    await expect(
+      page.getByText("1 applied edit. Undo removes the last one."),
+    ).toBeVisible();
+    await expect(downloadButton).toBeEnabled();
+
+    // Adjust the replacement color after the area was removed.
+    await page
+      .getByRole("group", { name: "Background replacement" })
+      .getByRole("button", { name: "Color" })
+      .click();
+    await page
+      .getByRole("button", { name: "Use Brand blue background" })
+      .click();
+    const brandBlue = [61, 53, 224, 255];
+    await expect.poll(() => previewPixel(page, 80, 60)).toEqual(brandBlue);
+    expect(await previewPixel(page, 0, 0)).toEqual(brandBlue);
+    expect(await previewPixel(page, 95, 60)).toEqual([17, 24, 39, 255]);
+
+    // Select removed backdrop by dragging, then apply Restore to recover the
+    // original white pixels.
+    await selectBrush.click();
+    const start = await pointOnCanvas(0.1, 0.1);
+    const end = await pointOnCanvas(0.3, 0.1);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 12 });
+    await page.mouse.up();
+    await expect.poll(() => previewOverlayAlpha(page, 32, 12)).toBeGreaterThan(50);
+    expect(await previewPixel(page, 32, 12)).toEqual(brandBlue);
+    await restoreSelected.click();
+    await expect
+      .poll(() => previewPixel(page, 32, 12))
+      .toEqual([255, 255, 255, 255]);
+    expect(await previewPixel(page, 60, 12)).toEqual(brandBlue);
+    await expect(
+      page.getByText("2 applied edits. Undo removes the last one."),
+    ).toBeVisible();
+
+    // Undo reverts the last applied edit, then the earlier removal.
+    await undoBrushEdit.click();
+    await expect.poll(() => previewPixel(page, 32, 12)).toEqual(brandBlue);
+    await undoBrushEdit.click();
+    await expect
+      .poll(() => previewPixel(page, 80, 60))
+      .toEqual([17, 24, 39, 255]);
+    await expect(page.getByText("No manual edits yet.")).toBeVisible();
+
+    // A pending selection stroke can be undone or cleared before applying.
+    const centerAgain = await pointOnCanvas(0.5, 0.5);
+    await page.mouse.click(centerAgain.x, centerAgain.y);
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBeGreaterThan(50);
+    await undoBrushEdit.click();
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBe(0);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    const centerThird = await pointOnCanvas(0.5, 0.5);
+    await page.mouse.click(centerThird.x, centerThird.y);
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBeGreaterThan(50);
+    await page
+      .getByRole("button", { name: "Clear selection", exact: true })
+      .click();
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBe(0);
+    await expect(removeSelected).toBeDisabled();
+
+    // Re-apply removal, restore the backdrop strip, and verify full-res PNG.
+    const centerFourth = await pointOnCanvas(0.5, 0.5);
+    await page.mouse.click(centerFourth.x, centerFourth.y);
+    await removeSelected.click();
+    await expect.poll(() => previewPixel(page, 80, 60)).toEqual(brandBlue);
+
+    const startAgain = await pointOnCanvas(0.1, 0.1);
+    const endAgain = await pointOnCanvas(0.3, 0.1);
+    await page.mouse.move(startAgain.x, startAgain.y);
+    await page.mouse.down();
+    await page.mouse.move(endAgain.x, endAgain.y, { steps: 12 });
+    await page.mouse.up();
+    await expect.poll(() => previewOverlayAlpha(page, 32, 12)).toBeGreaterThan(50);
+    await restoreSelected.click();
+    await expect
+      .poll(() => previewPixel(page, 32, 12))
+      .toEqual([255, 255, 255, 255]);
+
+    const downloadPromise = page.waitForEvent("download");
+    await downloadButton.click();
+    const download = await downloadPromise;
+    const filePath = await download.path();
+    if (!filePath) throw new Error("PNG download had no path");
+    const png = await sampleImagePixels(page, await readFile(filePath), [
+      { x: 80, y: 60 },
+      { x: 32, y: 12 },
+      { x: 95, y: 60 },
+    ]);
+    expect(png.width).toBe(160);
+    expect(png.height).toBe(120);
+    expect(png.pixels[0]).toEqual(brandBlue);
+    expect(png.pixels[1]).toEqual([255, 255, 255, 255]);
+    expect(png.pixels[2]).toEqual([17, 24, 39, 255]);
+  });
+
+  test("selects and removes background areas with the polygonal lasso", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+    const canvas = page.getByRole("img", { name: "Background preview" });
+    await expect(canvas).toBeVisible();
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    const pointOnCanvas = async (x: number, y: number) => {
+      const box = await canvas.boundingBox();
+      if (!box) throw new Error("Missing preview canvas box");
+      return { x: box.x + box.width * x, y: box.y + box.height * y };
+    };
+    const clickPoint = async (x: number, y: number) => {
+      const point = await pointOnCanvas(x, y);
+      await page.mouse.click(point.x, point.y);
+      return point;
+    };
+
+    const toolGroup = page.getByRole("group", { name: "Selection tool" });
+    const actionGroup = page.getByRole("group", { name: "Selection action" });
+    await toolGroup
+      .getByRole("button", { name: "Polygonal lasso", exact: true })
+      .click();
+    const removeSelected = page.getByRole("button", {
+      name: "Remove selected",
+      exact: true,
+    });
+    const restoreSelected = page.getByRole("button", {
+      name: "Restore selected",
+      exact: true,
+    });
+    const downloadButton = page.getByRole("button", {
+      name: "Download PNG image",
+    });
+    const undoSelectionEdit = page.getByRole("button", {
+      name: "Undo selection edit",
+    });
+
+    // Points can be undone one by one with Backspace and the whole draft
+    // cancelled with Escape without touching the image.
+    await clickPoint(0.1, 0.1);
+    await clickPoint(0.2, 0.1);
+    await expect(
+      page.getByText(
+        "2 polygon points placed. Add 1 more point to form an area.",
+      ),
+    ).toBeVisible();
+    await page.keyboard.press("Backspace");
+    await expect(
+      page.getByText(
+        "1 polygon point placed. Add 2 more points to form an area.",
+      ),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByText(
+        "Click around an area on the preview to place polygon points.",
+      ),
+    ).toBeVisible();
+    expect(await previewOverlayAlpha(page, 20, 12)).toBe(0);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    // Draw a staged polygon over the left side of the subject and close it
+    // by clicking the first point.
+    const first = await clickPoint(0.3, 0.3);
+    await clickPoint(0.6, 0.3);
+    await clickPoint(0.6, 0.7);
+    await clickPoint(0.3, 0.7);
+    await expect(
+      page.getByText(
+        "4 polygon points placed. Click the first point, press Enter, or use Finish polygon to close the selection.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Finish polygon", exact: true }),
+    ).toBeEnabled();
+    await expect
+      .poll(() => previewOverlayAlpha(page, 80, 60))
+      .toBeGreaterThan(50);
+    expect(await previewOverlayAlpha(page, 110, 60)).toBe(0);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+    await expect(downloadButton).toBeDisabled();
+    await expect(
+      page.getByText("Apply or clear the selected area before downloading."),
+    ).toBeVisible();
+
+    await page.mouse.click(first.x, first.y);
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+    await expect
+      .poll(() => previewOverlayAlpha(page, 80, 60))
+      .toBeGreaterThan(50);
+
+    await removeSelected.click();
+    await expect
+      .poll(() => previewPixel(page, 80, 60))
+      .toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 110, 60)).toEqual([17, 24, 39, 255]);
+    await expect(
+      page.getByText("1 applied edit. Undo removes the last one."),
+    ).toBeVisible();
+    await expect(downloadButton).toBeEnabled();
+
+    // Adjust the replacement color after the polygon removal was applied.
+    await page
+      .getByRole("group", { name: "Background replacement" })
+      .getByRole("button", { name: "Color" })
+      .click();
+    await page
+      .getByRole("button", { name: "Use Brand blue background" })
+      .click();
+    const brandBlue = [61, 53, 224, 255];
+    await expect.poll(() => previewPixel(page, 80, 60)).toEqual(brandBlue);
+    expect(await previewPixel(page, 110, 60)).toEqual([17, 24, 39, 255]);
+
+    // Draw a polygon over the removed top-left backdrop and close it with
+    // Enter, then apply Restore selected to recover the original white pixels.
+    await actionGroup
+      .getByRole("button", { name: "Select area", exact: true })
+      .click();
+    await clickPoint(0.05, 0.05);
+    await clickPoint(0.25, 0.05);
+    await clickPoint(0.25, 0.25);
+    await clickPoint(0.05, 0.25);
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    await expect
+      .poll(() => previewOverlayAlpha(page, 24, 18))
+      .toBeGreaterThan(50);
+    expect(await previewPixel(page, 24, 18)).toEqual(brandBlue);
+    await expect(downloadButton).toBeDisabled();
+    await restoreSelected.click();
+    await expect
+      .poll(() => previewPixel(page, 24, 18))
+      .toEqual([255, 255, 255, 255]);
+    expect(await previewPixel(page, 60, 18)).toEqual(brandBlue);
+    await expect(
+      page.getByText("2 applied edits. Undo removes the last one."),
+    ).toBeVisible();
+
+    // Close a polygon with the Finish polygon button, then undo the pending
+    // selection before it is applied.
+    await clickPoint(0.8, 0.2);
+    await clickPoint(0.9, 0.2);
+    await clickPoint(0.9, 0.3);
+    await page
+      .getByRole("button", { name: "Finish polygon", exact: true })
+      .click();
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    await expect
+      .poll(() => previewOverlayAlpha(page, 140, 28))
+      .toBeGreaterThan(50);
+    await expect(downloadButton).toBeDisabled();
+    await undoSelectionEdit.click();
+    await expect.poll(() => previewOverlayAlpha(page, 140, 28)).toBe(0);
+    await expect(downloadButton).toBeEnabled();
+
+    // Double-click closes another polygon, and Clear selection discards it.
+    await clickPoint(0.65, 0.2);
+    await clickPoint(0.75, 0.2);
+    const third = await pointOnCanvas(0.75, 0.3);
+    await page.mouse.dblclick(third.x, third.y);
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    await expect
+      .poll(() => previewOverlayAlpha(page, 116, 28))
+      .toBeGreaterThan(50);
+    await page
+      .getByRole("button", { name: "Clear selection", exact: true })
+      .click();
+    await expect.poll(() => previewOverlayAlpha(page, 116, 28)).toBe(0);
+
+    // Full-resolution export matches the polygon removal and restore edits.
+    const downloadPromise = page.waitForEvent("download");
+    await downloadButton.click();
+    const download = await downloadPromise;
+    const filePath = await download.path();
+    if (!filePath) throw new Error("PNG download had no path");
+    const png = await sampleImagePixels(page, await readFile(filePath), [
+      { x: 80, y: 60 },
+      { x: 110, y: 60 },
+      { x: 24, y: 18 },
+    ]);
+    expect(png.width).toBe(160);
+    expect(png.height).toBe(120);
+    expect(png.pixels[0]).toEqual(brandBlue);
+    expect(png.pixels[1]).toEqual([17, 24, 39, 255]);
+    expect(png.pixels[2]).toEqual([255, 255, 255, 255]);
+  });
+
+  test("rounds polygon lasso corners for background removal and export", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+    const canvas = page.getByRole("img", { name: "Background preview" });
+    await expect(canvas).toBeVisible();
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+
+    const clickPoint = async (x: number, y: number) => {
+      const box = await canvas.boundingBox();
+      if (!box) throw new Error("Missing preview canvas box");
+      await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+    };
+
+    await page
+      .getByRole("group", { name: "Selection tool" })
+      .getByRole("button", { name: "Polygonal lasso", exact: true })
+      .click();
+    const roundCorners = page.getByRole("switch", {
+      name: "Round corners",
+    });
+    await expect(roundCorners).not.toBeChecked();
+    await expect(page.getByText("Corner radius", { exact: true })).toBeHidden();
+    await roundCorners.click();
+    await expect(roundCorners).toBeChecked();
+    await expect(page.getByText("Corner radius", { exact: true })).toBeVisible();
+    await expect(page.getByText("12%", { exact: true })).toBeVisible();
+
+    // Increase the corner radius with the keyboard, then draw a polygon that
+    // covers part of the subject. The rounded corner should exclude (49, 37)
+    // while keeping the middle of the left edge at (52, 60) selected.
+    await page.getByRole("slider").last().focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByText("13%", { exact: true })).toBeVisible();
+
+    await clickPoint(0.3, 0.3);
+    await clickPoint(0.7, 0.3);
+    await clickPoint(0.7, 0.7);
+    await clickPoint(0.3, 0.7);
+    await page
+      .getByRole("button", { name: "Finish polygon", exact: true })
+      .click();
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    await expect
+      .poll(() => previewOverlayAlpha(page, 52, 60))
+      .toBeGreaterThan(50);
+    expect(await previewOverlayAlpha(page, 49, 37)).toBe(0);
+    expect(await previewPixel(page, 52, 60)).toEqual([17, 24, 39, 255]);
+    expect(await previewPixel(page, 49, 37)).toEqual([17, 24, 39, 255]);
+
+    await page
+      .getByRole("button", { name: "Remove selected", exact: true })
+      .click();
+    await expect
+      .poll(() => previewPixel(page, 52, 60))
+      .toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 49, 37)).toEqual([17, 24, 39, 255]);
+    expect(await previewPixel(page, 115, 60)).toEqual([17, 24, 39, 255]);
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download PNG image" }).click();
+    const download = await downloadPromise;
+    const filePath = await download.path();
+    if (!filePath) throw new Error("PNG download had no path");
+    const png = await sampleImagePixels(page, await readFile(filePath), [
+      { x: 52, y: 60 },
+      { x: 49, y: 37 },
+      { x: 115, y: 60 },
+    ]);
+    expect(png.width).toBe(160);
+    expect(png.height).toBe(120);
+    expect(png.pixels[0]).toEqual([0, 0, 0, 0]);
+    expect(png.pixels[1]).toEqual([17, 24, 39, 255]);
+    expect(png.pixels[2]).toEqual([17, 24, 39, 255]);
+  });
+
   test("fills a form without flattening", async ({ page }) => {
     await upload(page, ["sample-form.pdf"]);
     await page
@@ -585,5 +1309,35 @@ test.describe("mobile layout", () => {
     });
     await expect(compressButton).toBeVisible();
     await expectInViewport(compressButton, 320);
+  });
+
+  test("edits an image background in the mobile sheet", async ({ page }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Edit image background" }).click();
+    await expect(
+      page.getByRole("img", { name: "Background preview" }),
+    ).toBeVisible();
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+
+    await page
+      .getByRole("group", { name: "Background replacement" })
+      .getByRole("button", { name: "Color" })
+      .click();
+    await expect
+      .poll(() => previewPixel(page, 0, 0))
+      .toEqual([255, 255, 255, 255]);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const dialog = page.getByRole("dialog");
+      await expectInViewport(dialog, width);
+      const download = page.getByRole("button", {
+        name: "Download PNG image",
+      });
+      await download.scrollIntoViewIfNeeded();
+      await expect(download).toBeVisible();
+      await expectInViewport(download, width);
+    }
   });
 });

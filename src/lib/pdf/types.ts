@@ -8,7 +8,8 @@ export type ToolId =
   | "convert"
   | "watermark"
   | "page-numbers"
-  | "fill-sign";
+  | "fill-sign"
+  | "background";
 
 export interface SourceDocument {
   id: string;

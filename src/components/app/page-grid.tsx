@@ -6,6 +6,7 @@ import {
   FileTextIcon,
   ImagesIcon,
   Minimize2Icon,
+  PaletteIcon,
   PlusIcon,
   ZoomInIcon,
   ZoomOutIcon,
@@ -82,7 +83,7 @@ export function PageGrid() {
   const { addFiles } = useFileIntake();
   const intakeFiles = useIntakeStore((state) => state.files);
   const wordFiles = useIntakeStore((state) => state.wordFiles);
-  const openTool = (tool: "convert" | "compress") => {
+  const openTool = (tool: "convert" | "compress" | "background") => {
     setTool(tool);
     setInspectorOpen(true);
   };
@@ -128,7 +129,7 @@ export function PageGrid() {
                 : wordFiles.length > 0
                   ? "Convert your .docx queue to PDF, or add an existing PDF to preview and edit its pages."
                   : intakeFiles.length > 0
-                    ? "Build a PDF from your image queue, compress them, or add an existing PDF to preview and edit its pages."
+                    ? "Build a PDF from your image queue, compress them, edit their backgrounds, or add an existing PDF to preview and edit its pages."
                     : "Drop a PDF to preview its pages here. Images and Word documents can be converted too."}
             </p>
           </div>
@@ -157,6 +158,15 @@ export function PageGrid() {
                 >
                   <Minimize2Icon aria-hidden="true" />
                   Compress images
+                </Button>
+              ) : null}
+              {intakeFiles.length > 0 ? (
+                <Button
+                  variant="outline"
+                  onClick={() => openTool("background")}
+                >
+                  <PaletteIcon aria-hidden="true" />
+                  Edit image background
                 </Button>
               ) : null}
             </div>

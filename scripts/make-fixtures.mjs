@@ -213,6 +213,33 @@ function makeSignaturePng(width, height, transparentBackground) {
   ]);
 }
 
+function makeRgbaPng(width, height, pixelAt) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bit depth
+  header[9] = 6; // truecolor with alpha
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y += 1) {
+    const row = y * (width * 4 + 1);
+    raw[row] = 0; // no filter
+    for (let x = 0; x < width; x += 1) {
+      const offset = row + 1 + x * 4;
+      const [r, g, b, a] = pixelAt(x, y);
+      raw[offset] = r;
+      raw[offset + 1] = g;
+      raw[offset + 2] = b;
+      raw[offset + 3] = a;
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(raw)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
 await writeFile(path.join(output, "image-a.png"), makePng(96, 64, [225, 42, 74]));
 await writeFile(path.join(output, "image-b.jpg"), Buffer.from(jpegBase64, "base64"));
 await writeFile(
@@ -222,6 +249,22 @@ await writeFile(
 await writeFile(
   path.join(output, "signature-photo.png"),
   makeSignaturePng(240, 96, false),
+);
+// Opaque white backdrop with a centered dark subject that does not touch edges.
+await writeFile(
+  path.join(output, "background-photo.png"),
+  makeRgbaPng(160, 120, (x, y) =>
+    x >= 40 && x < 120 && y >= 30 && y < 90
+      ? [17, 24, 39, 255]
+      : [255, 255, 255, 255],
+  ),
+);
+// Two-tone replacement backdrop: green on the left half, blue on the right.
+await writeFile(
+  path.join(output, "backdrop.png"),
+  makeRgbaPng(160, 120, (x) =>
+    x < 80 ? [16, 185, 129, 255] : [59, 130, 246, 255],
+  ),
 );
 await writeFile(path.join(output, "sample-word.docx"), makeDocxFixture());
 
