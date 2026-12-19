@@ -22,12 +22,37 @@ export type BackgroundReplacement =
       opacity: number;
     };
 
+export type BackgroundReplacementKind = "transparent" | "color" | "image";
+
 export type OutputImageFormat = "png" | "jpg" | "webp";
+
+/** Builds the replacement object for the selected replacement mode. */
+export function createBackgroundReplacement(
+  kind: BackgroundReplacementKind,
+  options: {
+    color: string;
+    image: PixelBuffer | null;
+    fit: ImageFit;
+    /** 0..1 */
+    opacity: number;
+  },
+): BackgroundReplacement {
+  if (kind === "color") return { kind: "color", color: options.color };
+  if (kind === "image" && options.image) {
+    return {
+      kind: "image",
+      image: options.image,
+      fit: options.fit,
+      opacity: options.opacity,
+    };
+  }
+  return { kind: "transparent" };
+}
 
 /** Longest side of an edited source image, in pixels. */
 export const MAX_BACKGROUND_IMAGE_SIDE = 2000;
-/** Longest side used for the live panel preview. */
-export const PREVIEW_IMAGE_SIDE = 720;
+/** Longest side used for the live editor preview. */
+export const PREVIEW_IMAGE_SIDE = 1400;
 /** Longest side for an uploaded background image. */
 export const MAX_BACKGROUND_SOURCE_SIDE = 1600;
 export const DEFAULT_TOLERANCE = 14;
@@ -206,13 +231,19 @@ export interface BackgroundStrokePoint {
   y: number;
 }
 
-export type BackgroundStrokeMode = "remove" | "restore";
+export type BackgroundStrokeMode = "add" | "subtract";
 
 export interface BackgroundStroke {
   mode: BackgroundStrokeMode;
   /** Brush diameter as a fraction of the image's longer side. */
   size: number;
   points: readonly BackgroundStrokePoint[];
+}
+
+/** A staged selection that has been applied to the background mask. */
+export interface BackgroundEdit {
+  action: "remove" | "restore";
+  strokes: readonly BackgroundStroke[];
 }
 
 function paintDisc(
@@ -257,7 +288,7 @@ export function applyBackgroundStrokes(
 
   for (const stroke of strokes) {
     if (stroke.points.length === 0) continue;
-    const value: 0 | 1 = stroke.mode === "remove" ? 1 : 0;
+    const value: 0 | 1 = stroke.mode === "add" ? 1 : 0;
     const radius = Math.max(0.5, (stroke.size * longest) / 2);
     const spacing = Math.max(0.5, radius / 2);
 
@@ -286,6 +317,31 @@ export function applyBackgroundStrokes(
         }
       }
       previous = point;
+    }
+  }
+}
+
+/**
+ * Applies staged selection edits on top of a background mask. Each edit first
+ * rasterizes its selection strokes, then marks those pixels as background
+ * ("remove") or subject ("restore"). Order matters, so later edits win.
+ */
+export function applyBackgroundEdits(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  edits: readonly BackgroundEdit[],
+): void {
+  if (width <= 0 || height <= 0 || edits.length === 0) return;
+  const selection = new Uint8Array(width * height);
+
+  for (const edit of edits) {
+    if (edit.strokes.length === 0) continue;
+    selection.fill(0);
+    applyBackgroundStrokes(selection, width, height, edit.strokes);
+    const value: 0 | 1 = edit.action === "remove" ? 1 : 0;
+    for (let index = 0; index < selection.length; index += 1) {
+      if (selection[index] === 1) mask[index] = value;
     }
   }
 }
@@ -517,6 +573,28 @@ export function flattenImage(
     out[offset + 3] = 255;
   }
   return { data: out, width, height };
+}
+
+export interface BackgroundCompositionOptions {
+  tolerance: number;
+  feather: boolean;
+  edits?: readonly BackgroundEdit[];
+  replacement: BackgroundReplacement;
+}
+
+/** Runs the full automatic + manual removal pipeline into a new RGBA buffer. */
+export function composeBackground(
+  image: PixelBuffer,
+  options: BackgroundCompositionOptions,
+): PixelBuffer {
+  const mask = detectBackgroundMask(image, {
+    tolerance: options.tolerance,
+  });
+  if (options.edits && options.edits.length > 0) {
+    applyBackgroundEdits(mask, image.width, image.height, options.edits);
+  }
+  const alpha = buildAlphaMask(image, mask, options.feather);
+  return compositeBackground(image, alpha, options.replacement);
 }
 
 function putOnCanvas(image: PixelBuffer): HTMLCanvasElement {

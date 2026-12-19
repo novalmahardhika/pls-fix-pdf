@@ -1,14 +1,8 @@
 "use client";
 
+import { useRef, useState, type DragEvent, type ReactNode } from "react";
 import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
-import {
+  BrushIcon,
   DownloadIcon,
   EraserIcon,
   ImagePlusIcon,
@@ -31,36 +25,40 @@ import {
   Segmented,
   ToggleField,
 } from "@/components/app/controls";
+import { BackgroundLiveCanvas } from "@/components/tools/background-preview";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  useBackgroundSourceState,
+} from "@/hooks/use-background-source";
+import { useElementSize } from "@/hooks/use-element-size";
 import { useFileIntake } from "@/hooks/use-file-intake";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { toAppError } from "@/lib/errors";
 import { assertImageFile } from "@/lib/files";
 import { formatBytes, pluralize, sanitizeFileName } from "@/lib/format";
 import {
-  DEFAULT_TOLERANCE,
-  MAX_BACKGROUND_IMAGE_SIDE,
   MAX_BACKGROUND_SOURCE_SIDE,
   PREVIEW_IMAGE_SIDE,
-  applyBackgroundStrokes,
-  buildAlphaMask,
-  compositeBackground,
+  composeBackground,
+  createBackgroundReplacement,
   decodeImageFile,
-  detectBackgroundMask,
   scalePixelBuffer,
-  type BackgroundReplacement,
-  type BackgroundStroke,
-  type BackgroundStrokePoint,
-  type ImageFit,
+  type BackgroundReplacementKind,
   type OutputImageFormat,
 } from "@/lib/image-background";
-import type { PixelBuffer } from "@/lib/pixels";
 import { exportBackgroundImage } from "@/lib/pdf/actions";
+import {
+  useBackgroundStore,
+  type BackgroundBrushMode,
+} from "@/lib/stores/background-store";
+import { useEditorStore } from "@/lib/stores/editor-store";
 import { useIntakeStore } from "@/lib/stores/intake-store";
 import { useProcessingStore } from "@/lib/stores/processing-store";
 import { BaseNameField, PageCountHint } from "./shared";
 
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp";
+const COMPACT_PREVIEW_MAX_HEIGHT = 240;
 
 const FORMAT_LABEL: Record<OutputImageFormat, string> = {
   png: "PNG",
@@ -74,12 +72,6 @@ const FORMAT_SUFFIX: Record<OutputImageFormat, string> = {
   webp: ".webp",
 };
 
-type ReplacementKind = "transparent" | "color" | "image";
-type BrushMode = "remove" | "restore";
-
-const DEFAULT_BRUSH_SIZE = 10;
-const EMPTY_STROKES: BackgroundStroke[] = [];
-
 const COLOR_PRESETS = [
   { label: "White", value: "#ffffff" },
   { label: "Ink", value: "#1b1640" },
@@ -87,218 +79,53 @@ const COLOR_PRESETS = [
   { label: "Tomato", value: "#ff5a47" },
 ] as const;
 
-interface DecodedSource {
-  file: File;
-  image: PixelBuffer;
-  preview: PixelBuffer;
-}
-
-interface BackgroundSource {
-  file: File;
-  image: PixelBuffer;
-  preview: PixelBuffer;
-}
-
-function PreviewCanvas({
-  image,
-  onStrokeStart,
-  onStrokePoint,
-}: {
-  image: PixelBuffer;
-  onStrokeStart?: (point: BackgroundStrokePoint) => void;
-  onStrokePoint?: (point: BackgroundStrokePoint) => void;
-}) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const pointerIdRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    context.clearRect(0, 0, image.width, image.height);
-    context.putImageData(
-      new ImageData(
-        new Uint8ClampedArray(image.data),
-        image.width,
-        image.height,
-      ),
-      0,
-      0,
-    );
-  }, [image]);
-
-  const pointFromPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
-    return {
-      x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
-      y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
-    };
-  };
-
-  const finishPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (pointerIdRef.current !== event.pointerId) return;
-    pointerIdRef.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  };
-
-  return (
-    <canvas
-      ref={canvasRef}
-      width={image.width}
-      height={image.height}
-      role="img"
-      aria-label="Background preview"
-      title={
-        onStrokeStart
-          ? "Drag on the image to remove an area or restore original pixels."
-          : undefined
-      }
-      onPointerDown={(event) => {
-        if (!onStrokeStart || event.button !== 0 || pointerIdRef.current !== null) {
-          return;
-        }
-        pointerIdRef.current = event.pointerId;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        onStrokeStart(pointFromPointer(event));
-      }}
-      onPointerMove={(event) => {
-        if (!onStrokePoint || pointerIdRef.current !== event.pointerId) return;
-        onStrokePoint(pointFromPointer(event));
-      }}
-      onPointerUp={finishPointer}
-      onPointerCancel={finishPointer}
-      className={cn(
-        "h-auto max-h-[220px] w-auto max-w-full rounded-md",
-        onStrokeStart && "cursor-crosshair touch-none select-none",
-      )}
-    />
-  );
-}
-
 export function BackgroundPanel({ close }: { close?: () => void }) {
   const files = useIntakeStore((state) => state.files);
   const processing = useProcessingStore((state) => state.active);
   const { addFiles } = useFileIntake();
   const activeFile = files.at(-1) ?? null;
+  const {
+    source: sourceLoaded,
+    error: sourceError,
+    loading: loadingSource,
+  } = useBackgroundSourceState();
+  const background = useBackgroundStore();
   const inputRef = useRef<HTMLInputElement>(null);
-
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
+  const inspectorOpen = useEditorStore((state) => state.inspectorOpen);
   const [dragging, setDragging] = useState(false);
-  const [decoded, setDecoded] = useState<DecodedSource | null>(null);
-  const [decodeError, setDecodeError] = useState<{
-    file: File;
-    message: string;
-  } | null>(null);
+  const [previewBoxRef, previewBoxSize] = useElementSize<HTMLDivElement>();
 
-  const [tolerance, setTolerance] = useState(DEFAULT_TOLERANCE);
-  const [feather, setFeather] = useState(true);
-  const [replacementKind, setReplacementKind] =
-    useState<ReplacementKind>("transparent");
-  const [color, setColor] = useState("#ffffff");
-  const [backgroundImage, setBackgroundImage] =
-    useState<BackgroundSource | null>(null);
-  const [backgroundBusy, setBackgroundBusy] = useState(false);
-  const [backgroundError, setBackgroundError] = useState<string | null>(null);
-  const [fit, setFit] = useState<ImageFit>("cover");
-  const [opacity, setOpacity] = useState(100);
-  const [format, setFormat] = useState<OutputImageFormat>("png");
-  const [quality, setQuality] = useState(92);
-  const [nameOverride, setNameOverride] = useState<{
-    file: File;
-    value: string;
-  } | null>(null);
-  const [exporting, setExporting] = useState(false);
-  const [brushMode, setBrushMode] = useState<BrushMode>("remove");
-  const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
-  const [strokesState, setStrokesState] = useState<{
-    file: File;
-    items: BackgroundStroke[];
-  } | null>(null);
-
-  useEffect(() => {
-    if (!activeFile) return;
-    let active = true;
-    decodeImageFile(activeFile, MAX_BACKGROUND_IMAGE_SIDE)
-      .then((image) => {
-        if (!active) return;
-        setDecoded({
-          file: activeFile,
-          image,
-          preview: scalePixelBuffer(image, PREVIEW_IMAGE_SIDE),
-        });
-      })
-      .catch((error) => {
-        if (!active) return;
-        const message = toAppError(error).message;
-        setDecodeError({ file: activeFile, message });
-        toast.error(message);
-      });
-    return () => {
-      active = false;
-    };
-  }, [activeFile]);
-
-  const sourceLoaded =
-    activeFile !== null && decoded?.file === activeFile ? decoded : null;
-  const sourceError =
-    activeFile !== null && decodeError?.file === activeFile
-      ? decodeError.message
-      : null;
-  const loadingSource =
-    activeFile !== null && !sourceLoaded && !sourceError;
-
-  const activeStrokes =
-    activeFile && strokesState?.file === activeFile
-      ? strokesState.items
-      : EMPTY_STROKES;
-
-  const previewBaseMask = useMemo(() => {
-    if (!sourceLoaded) return null;
-    return detectBackgroundMask(sourceLoaded.preview, { tolerance });
-  }, [sourceLoaded, tolerance]);
-
-  const preview = useMemo(() => {
-    if (!sourceLoaded || !previewBaseMask) return null;
-    const source = sourceLoaded.preview;
-    const mask = previewBaseMask.slice();
-    applyBackgroundStrokes(mask, source.width, source.height, activeStrokes);
-    const alpha = buildAlphaMask(source, mask, feather);
-    let replacement: BackgroundReplacement;
-    if (replacementKind === "color") {
-      replacement = { kind: "color", color };
-    } else if (replacementKind === "image" && backgroundImage) {
-      replacement = {
-        kind: "image",
-        image: backgroundImage.preview,
-        fit,
-        opacity: opacity / 100,
-      };
-    } else {
-      replacement = { kind: "transparent" };
-    }
-    return compositeBackground(source, alpha, replacement);
-  }, [
-    sourceLoaded,
-    previewBaseMask,
-    activeStrokes,
-    feather,
-    replacementKind,
-    color,
-    backgroundImage,
-    fit,
-    opacity,
-  ]);
+  const showCompactPreview = !isDesktop && inspectorOpen;
+  const compactNaturalWidth = sourceLoaded?.preview.width ?? 1;
+  const compactNaturalHeight = sourceLoaded?.preview.height ?? 1;
+  const compactScale =
+    previewBoxSize.width > 0
+      ? Math.min(
+          previewBoxSize.width / compactNaturalWidth,
+          COMPACT_PREVIEW_MAX_HEIGHT / compactNaturalHeight,
+        )
+      : 0;
+  const compactWidth = Math.max(
+    1,
+    Math.round(compactNaturalWidth * compactScale),
+  );
+  const compactHeight = Math.max(
+    1,
+    Math.round(compactNaturalHeight * compactScale),
+  );
+  const showCompactCanvas =
+    showCompactPreview &&
+    sourceLoaded !== null &&
+    previewBoxSize.width > 0;
 
   const defaultBaseName = activeFile
     ? `${sanitizeFileName(activeFile.name.replace(/\.[^.]+$/, ""))}-background`
     : "image-background";
-  const baseName =
-    activeFile && nameOverride?.file === activeFile
-      ? nameOverride.value
-      : defaultBaseName;
+  const baseName = background.nameOverride ?? defaultBaseName;
+
+  const pendingCount = background.pendingStrokes.length;
+  const editCount = background.edits.length;
 
   const openPicker = () => inputRef.current?.click();
 
@@ -324,120 +151,84 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
 
   const handleBackgroundFile = async (file: File | undefined) => {
     if (!file) return;
-    setBackgroundBusy(true);
-    setBackgroundError(null);
+    background.setBackgroundBusy(true);
+    background.setBackgroundError(null);
     try {
       assertImageFile(file);
       const image = await decodeImageFile(file, MAX_BACKGROUND_SOURCE_SIDE);
-      setBackgroundImage({
+      background.setBackgroundImage({
         file,
         image,
         preview: scalePixelBuffer(image, PREVIEW_IMAGE_SIDE),
       });
-      setReplacementKind("image");
+      background.setReplacementKind("image");
     } catch (error) {
       const message = toAppError(error).message;
-      setBackgroundError(message);
+      background.setBackgroundError(message);
       toast.error(message);
     } finally {
-      setBackgroundBusy(false);
+      background.setBackgroundBusy(false);
     }
   };
 
-  const handleStrokeStart = (point: BackgroundStrokePoint) => {
-    if (!activeFile) return;
-    const stroke: BackgroundStroke = {
-      mode: brushMode,
-      size: brushSize / 100,
-      points: [point],
-    };
-    setStrokesState((previous) => {
-      const items = previous?.file === activeFile ? previous.items : [];
-      return { file: activeFile, items: [...items, stroke] };
-    });
-  };
-
-  const handleStrokePoint = (point: BackgroundStrokePoint) => {
-    if (!activeFile) return;
-    setStrokesState((previous) => {
-      const items = previous?.file === activeFile ? previous.items : [];
-      const last = items.at(-1);
-      if (!last) return previous;
-      const tail = last.points.at(-1);
-      if (tail && Math.hypot(point.x - tail.x, point.y - tail.y) < 0.0025) {
-        return previous;
-      }
-      return {
-        file: activeFile,
-        items: [
-          ...items.slice(0, -1),
-          { ...last, points: [...last.points, point] },
-        ],
-      };
-    });
-  };
-
-  const handleUndoStroke = () => {
-    if (!activeFile) return;
-    setStrokesState((previous) => {
-      if (
-        !previous ||
-        previous.file !== activeFile ||
-        previous.items.length === 0
-      ) {
-        return previous;
-      }
-      return { file: activeFile, items: previous.items.slice(0, -1) };
-    });
-  };
-
-  const handleClearStrokes = () => {
-    if (!activeFile) return;
-    setStrokesState({ file: activeFile, items: [] });
-  };
-
   const handleExport = async () => {
-    if (!sourceLoaded) return;
-    setExporting(true);
+    if (!sourceLoaded || pendingCount > 0) return;
+    const state = useBackgroundStore.getState();
+    state.setExporting(true);
     let ok = false;
     try {
-      const { image } = sourceLoaded;
-      const mask = detectBackgroundMask(image, { tolerance });
-      applyBackgroundStrokes(mask, image.width, image.height, activeStrokes);
-      const alpha = buildAlphaMask(image, mask, feather);
-      let replacement: BackgroundReplacement;
-      if (replacementKind === "color") {
-        replacement = { kind: "color", color };
-      } else if (replacementKind === "image" && backgroundImage) {
-        replacement = {
-          kind: "image",
-          image: backgroundImage.image,
-          fit,
-          opacity: opacity / 100,
-        };
-      } else {
-        replacement = { kind: "transparent" };
-      }
-      const result = compositeBackground(image, alpha, replacement);
+      const replacement = createBackgroundReplacement(state.replacementKind, {
+        color: state.color,
+        image: state.backgroundImage?.image ?? null,
+        fit: state.fit,
+        opacity: state.opacity / 100,
+      });
+      const result = composeBackground(sourceLoaded.image, {
+        tolerance: state.tolerance,
+        feather: state.feather,
+        edits: state.edits,
+        replacement,
+      });
+      const fallbackBaseName = `${sanitizeFileName(
+        sourceLoaded.file.name.replace(/\.[^.]+$/, ""),
+      )}-background`;
       ok = await exportBackgroundImage({
         image: result,
-        format,
-        quality: quality / 100,
-        baseName: baseName.trim() || defaultBaseName,
+        format: state.format,
+        quality: state.quality / 100,
+        baseName: (state.nameOverride ?? "").trim() || fallbackBaseName,
       });
     } finally {
-      setExporting(false);
+      useBackgroundStore.getState().setExporting(false);
     }
     if (ok) close?.();
   };
 
   const canExport =
+    activeFile !== null &&
     sourceLoaded !== null &&
-    preview !== null &&
     !processing &&
-    !exporting &&
-    !backgroundBusy &&
-    !(replacementKind === "image" && !backgroundImage);
+    !background.exporting &&
+    !background.backgroundBusy &&
+    pendingCount === 0 &&
+    !(background.replacementKind === "image" && !background.backgroundImage);
+
+  const brushModeOptions: readonly {
+    value: BackgroundBrushMode;
+    label: string;
+    icon: ReactNode;
+  }[] = [
+    {
+      value: "select",
+      label: "Select area",
+      icon: <BrushIcon className="size-3.5" aria-hidden="true" />,
+    },
+    {
+      value: "deselect",
+      label: "Deselect area",
+      icon: <EraserIcon className="size-3.5" aria-hidden="true" />,
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-6">
@@ -510,41 +301,34 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
               </Button>
             </div>
 
-            <div
-              onDragOver={(event) => {
-                event.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={handleDrop}
-              className={cn(
-                "grid min-h-[180px] place-items-center overflow-hidden rounded-xl border bg-checkerboard p-3 transition-colors",
-                dragging && "border-brand ring-2 ring-brand/30",
-              )}
-            >
-              {sourceError ? (
-                <div
-                  role="alert"
-                  className="flex max-w-[240px] flex-col items-center gap-2 text-center"
-                >
-                  <p className="text-xs text-destructive">{sourceError}</p>
-                  <Button variant="outline" size="sm" onClick={openPicker}>
-                    Choose another image
-                  </Button>
-                </div>
-              ) : loadingSource ? (
-                <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                  <Spinner className="size-5" aria-hidden="true" />
-                  <span className="text-[11px]">Reading image…</span>
-                </div>
-              ) : preview ? (
-                <PreviewCanvas
-                  image={preview}
-                  onStrokeStart={handleStrokeStart}
-                  onStrokePoint={handleStrokePoint}
-                />
-              ) : null}
-            </div>
+            {sourceError ? (
+              <p
+                role="alert"
+                className="rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-xs text-destructive"
+              >
+                {sourceError}
+              </p>
+            ) : null}
+
+            {showCompactPreview ? (
+              <div
+                ref={previewBoxRef}
+                className="grid min-h-[180px] place-items-center overflow-hidden rounded-xl border bg-checkerboard p-3"
+              >
+                {showCompactCanvas ? (
+                  <BackgroundLiveCanvas
+                    variant="compact"
+                    frameWidth={compactWidth}
+                    frameHeight={compactHeight}
+                  />
+                ) : loadingSource ? (
+                  <div className="flex flex-col items-center gap-2 text-muted-foreground">
+                    <Spinner className="size-5" aria-hidden="true" />
+                    <span className="text-[11px]">Reading image…</span>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         )}
       </PanelSection>
@@ -557,18 +341,18 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
           >
             <RangeField
               label="Tolerance"
-              value={tolerance}
+              value={background.tolerance}
               min={0}
               max={100}
               step={1}
               format={(value) => `${value}%`}
-              onValueChange={setTolerance}
+              onValueChange={background.setTolerance}
             />
             <ToggleField
               label="Soften edges"
               description="Fades subject pixels that touch the background for smoother cutouts."
-              checked={feather}
-              onCheckedChange={setFeather}
+              checked={background.feather}
+              onCheckedChange={background.setFeather}
             />
             <InlineNote>
               Works best on solid or near-solid backgrounds. Images that already
@@ -577,71 +361,94 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
           </PanelSection>
 
           <PanelSection
-            title="Manual touch-up"
-            description="Drag on the preview above to mark extra areas to remove, or switch to restore to bring original pixels back."
+            title="Manual selection"
+            description="Brush over the preview to select areas, then apply the selection as removal or restore. Nothing changes until you apply."
           >
             <Segmented
-              label="Brush action"
-              value={brushMode}
-              onChange={setBrushMode}
-              options={[
-                {
-                  value: "remove",
-                  label: "Remove area",
-                  icon: <EraserIcon className="size-3.5" aria-hidden="true" />,
-                },
-                {
-                  value: "restore",
-                  label: "Restore area",
-                  icon: (
-                    <RotateCcwIcon className="size-3.5" aria-hidden="true" />
-                  ),
-                },
-              ]}
+              label="Selection brush"
+              value={background.brushMode}
+              onChange={background.setBrushMode}
+              options={brushModeOptions}
             />
             <RangeField
               label="Brush size"
-              value={brushSize}
+              value={background.brushSize}
               min={2}
               max={30}
               step={1}
               format={(value) => `${value}%`}
-              onValueChange={setBrushSize}
+              onValueChange={background.setBrushSize}
             />
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-muted-foreground">
-                {activeStrokes.length === 0
-                  ? "No brush edits yet."
-                  : `${pluralize(activeStrokes.length, "brush stroke")} applied.`}
-              </span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="xs"
-                  disabled={activeStrokes.length === 0}
-                  onClick={handleUndoStroke}
-                >
-                  <Undo2Icon aria-hidden="true" />
-                  Undo
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  disabled={activeStrokes.length === 0}
-                  onClick={handleClearStrokes}
-                >
-                  <Trash2Icon aria-hidden="true" />
-                  Clear
-                </Button>
-              </div>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              {pendingCount > 0
+                ? `${pluralize(pendingCount, "selection stroke")} ready. Apply below to remove or restore these areas.`
+                : editCount > 0
+                  ? `${pluralize(editCount, "applied edit")}. Undo removes the last one.`
+                  : "No manual edits yet."}
+            </p>
+            <div className="grid grid-cols-2 gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={pendingCount === 0}
+                onClick={() => background.applySelection("remove")}
+              >
+                <EraserIcon aria-hidden="true" />
+                Remove selected
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={pendingCount === 0}
+                onClick={() => background.applySelection("restore")}
+              >
+                <RotateCcwIcon aria-hidden="true" />
+                Restore selected
+              </Button>
             </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="xs"
+                aria-label="Undo brush edit"
+                disabled={pendingCount === 0 && editCount === 0}
+                onClick={background.undo}
+              >
+                <Undo2Icon aria-hidden="true" />
+                Undo
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={pendingCount === 0}
+                onClick={background.clearPending}
+              >
+                <Trash2Icon aria-hidden="true" />
+                Clear selection
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={editCount === 0}
+                onClick={background.clearEdits}
+              >
+                <Trash2Icon aria-hidden="true" />
+                Reset edits
+              </Button>
+            </div>
+            <InlineNote>
+              After removing an area, adjust the replacement color or image in
+              Replace background below.
+            </InlineNote>
           </PanelSection>
 
           <PanelSection title="Replace background">
             <Segmented
               label="Background replacement"
-              value={replacementKind}
-              onChange={setReplacementKind}
+              value={background.replacementKind}
+              onChange={(value: BackgroundReplacementKind) =>
+                background.setReplacementKind(value)
+              }
               options={[
                 { value: "transparent", label: "Transparent" },
                 { value: "color", label: "Color" },
@@ -649,19 +456,19 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
               ]}
             />
 
-            {replacementKind === "transparent" ? (
+            {background.replacementKind === "transparent" ? (
               <InlineNote>
                 Transparent exports as PNG or WebP. JPG exports flatten
                 transparency onto white.
               </InlineNote>
             ) : null}
 
-            {replacementKind === "color" ? (
+            {background.replacementKind === "color" ? (
               <div className="flex flex-col gap-2.5">
                 <ColorField
                   label="Background color"
-                  value={color}
-                  onChange={setColor}
+                  value={background.color}
+                  onChange={background.setColor}
                 />
                 <div
                   role="group"
@@ -669,14 +476,15 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
                   className="flex flex-wrap items-center gap-1.5"
                 >
                   {COLOR_PRESETS.map((preset) => {
-                    const active = color.toLowerCase() === preset.value;
+                    const active =
+                      background.color.toLowerCase() === preset.value;
                     return (
                       <button
                         key={preset.value}
                         type="button"
                         aria-label={`Use ${preset.label} background`}
                         aria-pressed={active}
-                        onClick={() => setColor(preset.value)}
+                        onClick={() => background.setColor(preset.value)}
                         className={cn(
                           "size-7 rounded-md outline-none ring-1 ring-foreground/15 transition-shadow focus-visible:ring-2 focus-visible:ring-ring",
                           active &&
@@ -690,15 +498,15 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
               </div>
             ) : null}
 
-            {replacementKind === "image" ? (
+            {background.replacementKind === "image" ? (
               <div className="flex flex-col gap-3">
-                {backgroundImage ? (
+                {background.backgroundImage ? (
                   <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/30 px-2.5 py-2">
                     <span
                       className="min-w-0 truncate text-xs"
-                      title={backgroundImage.file.name}
+                      title={background.backgroundImage.file.name}
                     >
-                      {backgroundImage.file.name}
+                      {background.backgroundImage.file.name}
                     </span>
                     <div className="flex items-center gap-1">
                       <FilePickButton
@@ -715,7 +523,7 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
                         variant="ghost"
                         size="icon-xs"
                         aria-label="Remove background image"
-                        onClick={() => setBackgroundImage(null)}
+                        onClick={() => background.setBackgroundImage(null)}
                       >
                         <XIcon aria-hidden="true" />
                       </Button>
@@ -726,24 +534,24 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
                     variant="outline"
                     size="sm"
                     accept={IMAGE_ACCEPT}
-                    disabled={backgroundBusy}
+                    disabled={background.backgroundBusy}
                     onFiles={(picked) => void handleBackgroundFile(picked[0])}
                   >
                     <ImagePlusIcon aria-hidden="true" />
-                    {backgroundBusy
+                    {background.backgroundBusy
                       ? "Reading image…"
                       : "Choose background image"}
                   </FilePickButton>
                 )}
-                {backgroundError ? (
+                {background.backgroundError ? (
                   <p role="alert" className="text-[11px] text-destructive">
-                    {backgroundError}
+                    {background.backgroundError}
                   </p>
                 ) : null}
                 <Segmented
                   label="Background image fit"
-                  value={fit}
-                  onChange={setFit}
+                  value={background.fit}
+                  onChange={background.setFit}
                   options={[
                     { value: "cover", label: "Cover" },
                     { value: "contain", label: "Contain" },
@@ -751,14 +559,14 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
                 />
                 <RangeField
                   label="Background opacity"
-                  value={opacity}
+                  value={background.opacity}
                   min={0}
                   max={100}
                   step={1}
                   format={(value) => `${value}%`}
-                  onValueChange={setOpacity}
+                  onValueChange={background.setOpacity}
                 />
-                {backgroundImage ? null : (
+                {background.backgroundImage ? null : (
                   <InlineNote>
                     Choose an image to place behind your subject.
                   </InlineNote>
@@ -770,37 +578,40 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
           <PanelSection title="Export">
             <Segmented
               label="Export format"
-              value={format}
-              onChange={setFormat}
+              value={background.format}
+              onChange={background.setFormat}
               options={[
                 { value: "png", label: "PNG" },
                 { value: "jpg", label: "JPG" },
                 { value: "webp", label: "WebP" },
               ]}
             />
-            {format !== "png" ? (
+            {background.format !== "png" ? (
               <RangeField
                 label="Image quality"
-                value={quality}
+                value={background.quality}
                 min={40}
                 max={100}
                 step={1}
                 format={(value) => `${value}%`}
-                onValueChange={setQuality}
+                onValueChange={background.setQuality}
               />
             ) : null}
-            {format === "jpg" ? (
+            {background.format === "jpg" ? (
               <InlineNote>
                 JPG cannot store transparency, so transparent areas are filled
                 with white.
               </InlineNote>
             ) : null}
+            {pendingCount > 0 ? (
+              <InlineNote tone="warning">
+                Apply or clear the selected area before downloading.
+              </InlineNote>
+            ) : null}
             <BaseNameField
               value={baseName}
-              onChange={(value) => {
-                if (activeFile) setNameOverride({ file: activeFile, value });
-              }}
-              suffix={FORMAT_SUFFIX[format]}
+              onChange={(value) => background.setNameOverride(value)}
+              suffix={FORMAT_SUFFIX[background.format]}
             />
             <PageCountHint>
               {`${sourceLoaded.image.width} × ${sourceLoaded.image.height} px`}{" "}
@@ -812,9 +623,9 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
               onClick={() => void handleExport()}
             >
               <DownloadIcon aria-hidden="true" />
-              {exporting
+              {background.exporting
                 ? "Preparing image…"
-                : `Download ${FORMAT_LABEL[format]} image`}
+                : `Download ${FORMAT_LABEL[background.format]} image`}
             </Button>
           </PanelSection>
         </>

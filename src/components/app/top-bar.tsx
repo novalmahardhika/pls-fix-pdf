@@ -37,6 +37,7 @@ import { useFileIntake } from "@/hooks/use-file-intake";
 import { pluralize } from "@/lib/format";
 import { exportPdf } from "@/lib/pdf/actions";
 import { destroyAllPdfDocuments } from "@/lib/pdf/pdfjs";
+import { useBackgroundStore } from "@/lib/stores/background-store";
 import { useDocumentsStore } from "@/lib/stores/documents-store";
 import { useEditorStore } from "@/lib/stores/editor-store";
 import { useIntakeStore } from "@/lib/stores/intake-store";
@@ -107,6 +108,7 @@ export function TopBar() {
     useDocumentsStore.getState().clearWorkspace();
     useIntakeStore.getState().takeFiles();
     useIntakeStore.getState().takeWordFiles();
+    useBackgroundStore.getState().reset();
     useEditorStore.getState().setTool("organize");
     useEditorStore.getState().clearSelection();
     toast.info("Workspace closed", {

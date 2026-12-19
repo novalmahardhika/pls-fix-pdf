@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyBackgroundEdits,
   applyBackgroundStrokes,
   buildAlphaMask,
   compositeBackground,
@@ -228,7 +229,7 @@ describe("applyBackgroundStrokes", () => {
     const height = 10;
     const mask = new Uint8Array(width * height);
     applyBackgroundStrokes(mask, width, height, [
-      { mode: "remove", size: 0.5, points: [{ x: 0.5, y: 0.5 }] },
+      { mode: "add", size: 0.5, points: [{ x: 0.5, y: 0.5 }] },
     ]);
     // Diameter is 50% of the 20px longer side -> 10px, radius 5 around (10, 5).
     expect(mask[5 * width + 10]).toBe(1);
@@ -242,7 +243,7 @@ describe("applyBackgroundStrokes", () => {
     const height = 10;
     const mask = new Uint8Array(width * height).fill(1);
     applyBackgroundStrokes(mask, width, height, [
-      { mode: "restore", size: 0.4, points: [{ x: 0.5, y: 0.5 }] },
+      { mode: "subtract", size: 0.4, points: [{ x: 0.5, y: 0.5 }] },
     ]);
     expect(mask[5 * width + 10]).toBe(0);
     expect(mask[0]).toBe(1);
@@ -254,7 +255,7 @@ describe("applyBackgroundStrokes", () => {
     const mask = new Uint8Array(width * height);
     applyBackgroundStrokes(mask, width, height, [
       {
-        mode: "remove",
+        mode: "add",
         size: 0.15,
         points: [
           { x: 0.15, y: 0.5 },
@@ -273,14 +274,71 @@ describe("applyBackgroundStrokes", () => {
     const height = 30;
     const mask = new Uint8Array(width * height);
     applyBackgroundStrokes(mask, width, height, [
-      { mode: "remove", size: 0.2, points: [{ x: 0.5, y: 0.25 }] },
-      { mode: "restore", size: 0.2, points: [{ x: 0.5, y: 0.25 }] },
-      { mode: "remove", size: 0.2, points: [{ x: 0.5, y: 0.75 }] },
+      { mode: "add", size: 0.2, points: [{ x: 0.5, y: 0.25 }] },
+      { mode: "subtract", size: 0.2, points: [{ x: 0.5, y: 0.25 }] },
+      { mode: "add", size: 0.2, points: [{ x: 0.5, y: 0.75 }] },
     ]);
     expect(mask[7 * width + 5]).toBe(0);
     expect(mask[22 * width + 5]).toBe(1);
     expect(mask[22 * width + 0]).toBe(0);
     expect(mask[0]).toBe(0);
+  });
+});
+
+describe("applyBackgroundEdits", () => {
+  it("applies staged selection strokes as removal or restore", () => {
+    const width = 20;
+    const height = 20;
+    const mask = new Uint8Array(width * height);
+    mask.fill(0);
+
+    applyBackgroundEdits(mask, width, height, [
+      {
+        action: "remove",
+        strokes: [
+          {
+            mode: "add",
+            size: 0.5,
+            points: [{ x: 0.3, y: 0.5 }],
+          },
+          {
+            mode: "subtract",
+            size: 0.2,
+            points: [{ x: 0.3, y: 0.5 }],
+          },
+        ],
+      },
+      {
+        action: "restore",
+        strokes: [
+          { mode: "add", size: 0.3, points: [{ x: 0.2, y: 0.5 }] },
+        ],
+      },
+    ]);
+
+    // Center of the first selection was deselected, so it stays untouched.
+    expect(mask[10 * width + 6]).toBe(0);
+    // A later restore edit brings its selected overlap back to subject (0).
+    expect(mask[10 * width + 2]).toBe(0);
+    // The rest of the removed ring remains background (1).
+    expect(mask[10 * width + 9]).toBe(1);
+  });
+
+  it("lets later edits override earlier ones in order", () => {
+    const width = 20;
+    const height = 20;
+    const mask = new Uint8Array(width * height).fill(1);
+    applyBackgroundEdits(mask, width, height, [
+      {
+        action: "restore",
+        strokes: [{ mode: "add", size: 0.3, points: [{ x: 0.5, y: 0.5 }] }],
+      },
+      {
+        action: "remove",
+        strokes: [{ mode: "add", size: 0.3, points: [{ x: 0.5, y: 0.5 }] }],
+      },
+    ]);
+    expect(mask[10 * width + 10]).toBe(1);
   });
 });
 

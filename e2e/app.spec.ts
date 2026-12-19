@@ -148,6 +148,28 @@ async function previewPixel(page: Page, x: number, y: number) {
   );
 }
 
+async function previewOverlayPixel(page: Page, x: number, y: number) {
+  return page.getByRole("img", { name: "Background preview" }).evaluate(
+    (canvas, point) => {
+      const overlay = canvas.nextElementSibling;
+      if (!(overlay instanceof HTMLCanvasElement)) {
+        throw new Error("Missing selection overlay canvas");
+      }
+      const context = overlay.getContext("2d");
+      if (!context) throw new Error("Missing overlay context");
+      return Array.from(
+        context.getImageData(point.x, point.y, 1, 1).data,
+      );
+    },
+    { x, y },
+  );
+}
+
+async function previewOverlayAlpha(page: Page, x: number, y: number) {
+  const pixel = await previewOverlayPixel(page, x, y);
+  return pixel[3] ?? 0;
+}
+
 async function sampleImagePixels(
   page: Page,
   bytes: Uint8Array,
@@ -733,7 +755,7 @@ test.describe("landing and workspace", () => {
     expect(jpg.pixels[0]?.[2]).toBeGreaterThan(240);
   });
 
-  test("auto-removes a background and brushes areas to remove or restore", async ({
+  test("selects areas before applying removal or restore and exports the result", async ({
     page,
   }) => {
     await upload(page, ["background-photo.png"]);
@@ -743,73 +765,175 @@ test.describe("landing and workspace", () => {
     await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
     expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
 
+    // The editable image lives in the main stage and starts much larger than
+    // the old compact panel preview, with zoom controls.
+    await expect
+      .poll(async () => (await canvas.boundingBox())?.width ?? 0)
+      .toBeGreaterThan(400);
+    const fitWidth = (await canvas.boundingBox())?.width ?? 0;
+    await page.getByRole("button", { name: "Zoom in preview" }).click();
+    await expect
+      .poll(async () => (await canvas.boundingBox())?.width ?? 0)
+      .toBeGreaterThan(fitWidth + 20);
+    await page.getByRole("button", { name: "Fit", exact: true }).click();
+    await expect
+      .poll(async () => Math.abs(((await canvas.boundingBox())?.width ?? 0) - fitWidth))
+      .toBeLessThan(2);
+
     const pointOnCanvas = async (x: number, y: number) => {
-      await canvas.scrollIntoViewIfNeeded();
       const box = await canvas.boundingBox();
       if (!box) throw new Error("Missing preview canvas box");
       return { x: box.x + box.width * x, y: box.y + box.height * y };
     };
 
-    // Remove area brush: click the middle of the subject.
+    const selectBrush = page
+      .getByRole("group", { name: "Selection brush" })
+      .getByRole("button", { name: "Select area", exact: true });
+    const deselectBrush = page
+      .getByRole("group", { name: "Selection brush" })
+      .getByRole("button", { name: "Deselect area", exact: true });
+    const removeSelected = page.getByRole("button", {
+      name: "Remove selected",
+      exact: true,
+    });
+    const restoreSelected = page.getByRole("button", {
+      name: "Restore selected",
+      exact: true,
+    });
+    const undoBrushEdit = page.getByRole("button", {
+      name: "Undo brush edit",
+    });
+    const downloadButton = page.getByRole("button", {
+      name: "Download PNG image",
+    });
+
+    // Select an area: it only highlights a pending selection, leaving pixels
+    // untouched until applied, and blocks export while pending.
     const center = await pointOnCanvas(0.5, 0.5);
     await page.mouse.click(center.x, center.y);
+    await expect(
+      page.getByText(
+        "1 selection stroke ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBeGreaterThan(50);
+    const selectionTint = await previewOverlayPixel(page, 80, 60);
+    expect(selectionTint[0]).toBeGreaterThan(80);
+    expect(selectionTint[0]).toBeGreaterThan(selectionTint[2] ?? 0);
+    expect(await previewOverlayAlpha(page, 95, 60)).toBe(0);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+    await expect(removeSelected).toBeEnabled();
+    await expect(restoreSelected).toBeEnabled();
+    await expect(downloadButton).toBeDisabled();
+    await expect(
+      page.getByText("Apply or clear the selected area before downloading."),
+    ).toBeVisible();
+
+    // Deselect the same area to carve a hole out of the pending selection.
+    await deselectBrush.click();
+    await page.mouse.click(center.x, center.y);
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBe(0);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    // Select it again, then apply removal across every pending stroke at once.
+    await selectBrush.click();
+    await page.mouse.click(center.x, center.y);
+    await expect(
+      page.getByText(
+        "3 selection strokes ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBeGreaterThan(50);
+    await removeSelected.click();
     await expect
       .poll(() => previewPixel(page, 80, 60))
       .toEqual([0, 0, 0, 0]);
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBe(0);
     expect(await previewPixel(page, 95, 60)).toEqual([17, 24, 39, 255]);
-    await expect(page.getByText("1 brush stroke applied.")).toBeVisible();
+    await expect(
+      page.getByText("1 applied edit. Undo removes the last one."),
+    ).toBeVisible();
+    await expect(downloadButton).toBeEnabled();
 
-    // Restore area brush: drag across the removed backdrop.
+    // Adjust the replacement color after the area was removed.
     await page
-      .getByRole("group", { name: "Brush action" })
-      .getByRole("button", { name: "Restore area" })
+      .getByRole("group", { name: "Background replacement" })
+      .getByRole("button", { name: "Color" })
       .click();
+    await page
+      .getByRole("button", { name: "Use Brand blue background" })
+      .click();
+    const brandBlue = [61, 53, 224, 255];
+    await expect.poll(() => previewPixel(page, 80, 60)).toEqual(brandBlue);
+    expect(await previewPixel(page, 0, 0)).toEqual(brandBlue);
+    expect(await previewPixel(page, 95, 60)).toEqual([17, 24, 39, 255]);
+
+    // Select removed backdrop by dragging, then apply Restore to recover the
+    // original white pixels.
+    await selectBrush.click();
     const start = await pointOnCanvas(0.1, 0.1);
     const end = await pointOnCanvas(0.3, 0.1);
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await page.mouse.move(end.x, end.y, { steps: 12 });
     await page.mouse.up();
+    await expect.poll(() => previewOverlayAlpha(page, 32, 12)).toBeGreaterThan(50);
+    expect(await previewPixel(page, 32, 12)).toEqual(brandBlue);
+    await restoreSelected.click();
     await expect
       .poll(() => previewPixel(page, 32, 12))
       .toEqual([255, 255, 255, 255]);
-    expect(await previewPixel(page, 60, 12)).toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 60, 12)).toEqual(brandBlue);
+    await expect(
+      page.getByText("2 applied edits. Undo removes the last one."),
+    ).toBeVisible();
 
-    // Undo removes the restore stroke; Clear resets all brush edits.
-    await page
-      .getByRole("button", { name: "Undo", exact: true })
-      .filter({ hasText: "Undo" })
-      .click();
-    await expect.poll(() => previewPixel(page, 32, 12)).toEqual([0, 0, 0, 0]);
-    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    // Undo reverts the last applied edit, then the earlier removal.
+    await undoBrushEdit.click();
+    await expect.poll(() => previewPixel(page, 32, 12)).toEqual(brandBlue);
+    await undoBrushEdit.click();
     await expect
       .poll(() => previewPixel(page, 80, 60))
       .toEqual([17, 24, 39, 255]);
-    await expect(page.getByText("No brush edits yet.")).toBeVisible();
+    await expect(page.getByText("No manual edits yet.")).toBeVisible();
 
-    // Redo both edits and export PNG; full-res export matches the preview.
-    await page
-      .getByRole("group", { name: "Brush action" })
-      .getByRole("button", { name: "Remove area" })
-      .click();
+    // A pending selection stroke can be undone or cleared before applying.
     const centerAgain = await pointOnCanvas(0.5, 0.5);
     await page.mouse.click(centerAgain.x, centerAgain.y);
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBeGreaterThan(50);
+    await undoBrushEdit.click();
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBe(0);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    const centerThird = await pointOnCanvas(0.5, 0.5);
+    await page.mouse.click(centerThird.x, centerThird.y);
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBeGreaterThan(50);
     await page
-      .getByRole("group", { name: "Brush action" })
-      .getByRole("button", { name: "Restore area" })
+      .getByRole("button", { name: "Clear selection", exact: true })
       .click();
+    await expect.poll(() => previewOverlayAlpha(page, 80, 60)).toBe(0);
+    await expect(removeSelected).toBeDisabled();
+
+    // Re-apply removal, restore the backdrop strip, and verify full-res PNG.
+    const centerFourth = await pointOnCanvas(0.5, 0.5);
+    await page.mouse.click(centerFourth.x, centerFourth.y);
+    await removeSelected.click();
+    await expect.poll(() => previewPixel(page, 80, 60)).toEqual(brandBlue);
+
     const startAgain = await pointOnCanvas(0.1, 0.1);
     const endAgain = await pointOnCanvas(0.3, 0.1);
     await page.mouse.move(startAgain.x, startAgain.y);
     await page.mouse.down();
     await page.mouse.move(endAgain.x, endAgain.y, { steps: 12 });
     await page.mouse.up();
+    await expect.poll(() => previewOverlayAlpha(page, 32, 12)).toBeGreaterThan(50);
+    await restoreSelected.click();
     await expect
       .poll(() => previewPixel(page, 32, 12))
       .toEqual([255, 255, 255, 255]);
 
     const downloadPromise = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download PNG image" }).click();
+    await downloadButton.click();
     const download = await downloadPromise;
     const filePath = await download.path();
     if (!filePath) throw new Error("PNG download had no path");
@@ -820,7 +944,7 @@ test.describe("landing and workspace", () => {
     ]);
     expect(png.width).toBe(160);
     expect(png.height).toBe(120);
-    expect(png.pixels[0]).toEqual([0, 0, 0, 0]);
+    expect(png.pixels[0]).toEqual(brandBlue);
     expect(png.pixels[1]).toEqual([255, 255, 255, 255]);
     expect(png.pixels[2]).toEqual([17, 24, 39, 255]);
   });

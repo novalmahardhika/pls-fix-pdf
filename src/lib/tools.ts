@@ -92,7 +92,7 @@ export const TOOLS: readonly ToolMeta[] = [
     name: "Background",
     tagline: "Remove or replace image backgrounds",
     description:
-      "Automatically remove a solid image background, touch up areas with a brush, and replace it with transparency, a solid color, or another image.",
+      "Automatically remove a solid image background, select areas to remove or restore in a large preview, and replace it with transparency, a solid color, or another image.",
     icon: Palette,
   },
 ] as const;
