@@ -165,8 +165,64 @@ await makeSample("sample-3p.pdf", 3, [
 await makeSample("sample-5p.pdf", 5, [[595, 842]]);
 await makeForm("sample-form.pdf");
 
+function makeSignaturePng(width, height, transparentBackground) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bit depth
+  header[9] = 6; // truecolor with alpha
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  const pad = 16;
+  for (let y = 0; y < height; y += 1) {
+    const row = y * (width * 4 + 1);
+    raw[row] = 0; // no filter
+    for (let x = 0; x < width; x += 1) {
+      const offset = row + 1 + x * 4;
+      const inside =
+        x >= pad &&
+        x < width - pad &&
+        y >= pad &&
+        y < height - pad;
+      const ink =
+        inside &&
+        Math.abs((x - pad) / (width - pad * 2) - (y - pad) / (height - pad * 2)) <
+          0.14;
+      if (ink) {
+        raw[offset] = 17;
+        raw[offset + 1] = 24;
+        raw[offset + 2] = 39;
+        raw[offset + 3] = 255;
+      } else if (transparentBackground) {
+        raw[offset] = 0;
+        raw[offset + 1] = 0;
+        raw[offset + 2] = 0;
+        raw[offset + 3] = 0;
+      } else {
+        raw[offset] = 255;
+        raw[offset + 1] = 255;
+        raw[offset + 2] = 255;
+        raw[offset + 3] = 255;
+      }
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(raw)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
 await writeFile(path.join(output, "image-a.png"), makePng(96, 64, [225, 42, 74]));
 await writeFile(path.join(output, "image-b.jpg"), Buffer.from(jpegBase64, "base64"));
+await writeFile(
+  path.join(output, "signature.png"),
+  makeSignaturePng(240, 96, true),
+);
+await writeFile(
+  path.join(output, "signature-photo.png"),
+  makeSignaturePng(240, 96, false),
+);
 await writeFile(path.join(output, "sample-word.docx"), makeDocxFixture());
 
 console.log(`Fixtures generated in ${output}`);

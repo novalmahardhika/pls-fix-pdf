@@ -495,7 +495,7 @@ function SignatureTab({ close }: { close?: () => void }) {
     <div className="flex flex-col gap-6">
       <PanelSection
         title="Your signatures"
-        description="Session-only. Choose one to place, or create a new one."
+        description="Session-only. Choose one to place, or draw, type, or upload a new one."
       >
         {signatures.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed p-5 text-center">
@@ -503,7 +503,8 @@ function SignatureTab({ close }: { close?: () => void }) {
               <FileSignatureIcon className="size-4" aria-hidden="true" />
             </span>
             <p className="text-xs text-muted-foreground">
-              No signatures yet. Create one to place on the page.
+              No signatures yet. Draw, type, or upload one to place it on the
+              page.
             </p>
             <SignatureDialog
               onCreated={(signature) => {
