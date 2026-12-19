@@ -26,6 +26,7 @@ const toolIds = [
   "watermark",
   "page-numbers",
   "fill-sign",
+  "background",
 ] as const satisfies readonly ToolId[];
 
 export const activityEntrySchema = z.object({

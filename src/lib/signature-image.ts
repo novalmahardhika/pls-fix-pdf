@@ -1,12 +1,9 @@
 "use client";
 
 import { FileValidationError, assertImageFile } from "./files";
+import type { PixelBuffer } from "./pixels";
 
-export interface PixelBuffer {
-  data: Uint8ClampedArray;
-  width: number;
-  height: number;
-}
+export type { PixelBuffer } from "./pixels";
 
 export interface SignatureImageResult {
   dataUrl: string;

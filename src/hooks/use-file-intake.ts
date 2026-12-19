@@ -111,7 +111,11 @@ export function useFileIntake() {
       if (validImages.length > 0) {
         useIntakeStore.getState().addFiles(validImages);
         if (!options?.preserveTool) {
-          useEditorStore.getState().setTool("convert");
+          const editor = useEditorStore.getState();
+          const keepImageTool =
+            editor.activeTool === "compress" ||
+            editor.activeTool === "background";
+          editor.setTool(keepImageTool ? editor.activeTool : "convert");
         }
       }
 

@@ -137,6 +137,50 @@ async function readDownloadedPdf(page: Page, buttonName: string | RegExp) {
   return { document: await PDFDocument.load(bytes), download };
 }
 
+async function previewPixel(page: Page, x: number, y: number) {
+  return page.getByRole("img", { name: "Background preview" }).evaluate(
+    (canvas, point) => {
+      const context = (canvas as HTMLCanvasElement).getContext("2d");
+      if (!context) throw new Error("Missing canvas context");
+      return Array.from(context.getImageData(point.x, point.y, 1, 1).data);
+    },
+    { x, y },
+  );
+}
+
+async function sampleImagePixels(
+  page: Page,
+  bytes: Uint8Array,
+  points: Array<{ x: number; y: number }>,
+) {
+  const encoded = Buffer.from(bytes).toString("base64");
+  return page.evaluate(
+    async ({ base64, samples }) => {
+      const binary = atob(base64);
+      const data = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        data[index] = binary.charCodeAt(index);
+      }
+      const bitmap = await createImageBitmap(new Blob([data]));
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Missing canvas context");
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return {
+        width: canvas.width,
+        height: canvas.height,
+        pixels: samples.map(({ x, y }) =>
+          Array.from(context.getImageData(x, y, 1, 1).data),
+        ),
+      };
+    },
+    { base64: encoded, samples: points },
+  );
+}
+
 async function expectInViewport(locator: Locator, width: number) {
   await expect
     .poll(async () => {
@@ -514,6 +558,181 @@ test.describe("landing and workspace", () => {
     expect(draw.width / draw.height).toBeCloseTo(208 / 64, 1);
   });
 
+  test("removes an image background and replaces it with a solid color", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: /^Background/ }).click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles(fixture("background-photo.png"));
+
+    await expect(
+      page.getByRole("img", { name: "Background preview" }),
+    ).toBeVisible();
+    // Default replacement: the white paper is transparent, the subject stays.
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    await page
+      .getByRole("group", { name: "Background replacement" })
+      .getByRole("button", { name: "Color" })
+      .click();
+    await page
+      .getByRole("button", { name: "Use Brand blue background" })
+      .click();
+    await expect
+      .poll(() => previewPixel(page, 0, 0))
+      .toEqual([61, 53, 224, 255]);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download PNG image" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe(
+      "background-photo-background.png",
+    );
+    const filePath = await download.path();
+    if (!filePath) throw new Error("PNG download had no path");
+    const bytes = await readFile(filePath);
+    expect(Array.from(bytes.subarray(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    const image = await sampleImagePixels(page, bytes, [
+      { x: 0, y: 0 },
+      { x: 80, y: 60 },
+    ]);
+    expect(image.width).toBe(160);
+    expect(image.height).toBe(120);
+    expect(image.pixels[0]).toEqual([61, 53, 224, 255]);
+    expect(image.pixels[1]).toEqual([17, 24, 39, 255]);
+  });
+
+  test("replaces an image background with another image and exports JPG", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+    await expect(
+      page.getByRole("img", { name: "Background preview" }),
+    ).toBeVisible();
+
+    await page
+      .getByRole("group", { name: "Background replacement" })
+      .getByRole("button", { name: "Image" })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "Download PNG image" }),
+    ).toBeDisabled();
+
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Choose background image" }).click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles(fixture("backdrop.png"));
+    await expect
+      .poll(() => previewPixel(page, 0, 0))
+      .toEqual([16, 185, 129, 255]);
+    expect(await previewPixel(page, 159, 0)).toEqual([59, 130, 246, 255]);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    await page
+      .getByRole("group", { name: "Export format" })
+      .getByRole("button", { name: "JPG" })
+      .click();
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download JPG image" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe(
+      "background-photo-background.jpg",
+    );
+    const filePath = await download.path();
+    if (!filePath) throw new Error("JPG download had no path");
+    const bytes = await readFile(filePath);
+    expect(bytes[0]).toBe(0xff);
+    expect(bytes[1]).toBe(0xd8);
+    const image = await sampleImagePixels(page, bytes, [
+      { x: 0, y: 0 },
+      { x: 80, y: 60 },
+    ]);
+    expect(image.width).toBe(160);
+    expect(image.height).toBe(120);
+    const [red, green, blue, alpha] = image.pixels[0] ?? [];
+    expect(alpha).toBe(255);
+    expect(Math.abs((red ?? 0) - 16)).toBeLessThan(25);
+    expect(Math.abs((green ?? 0) - 185)).toBeLessThan(25);
+    expect(Math.abs((blue ?? 0) - 129)).toBeLessThan(25);
+    const [inkRed, inkGreen, inkBlue, inkAlpha] = image.pixels[1] ?? [];
+    expect(inkAlpha).toBe(255);
+    expect(Math.abs((inkRed ?? 0) - 17)).toBeLessThan(25);
+    expect(Math.abs((inkGreen ?? 0) - 24)).toBeLessThan(25);
+    expect(Math.abs((inkBlue ?? 0) - 39)).toBeLessThan(25);
+  });
+
+  test("exports transparent WebP and flattens transparency to white for JPG", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+    await expect(
+      page.getByRole("img", { name: "Background preview" }),
+    ).toBeVisible();
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+
+    const pngPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download PNG image" }).click();
+    const pngDownload = await pngPromise;
+    const pngPath = await pngDownload.path();
+    if (!pngPath) throw new Error("PNG download had no path");
+    const png = await sampleImagePixels(page, await readFile(pngPath), [
+      { x: 0, y: 0 },
+      { x: 80, y: 60 },
+    ]);
+    expect(png.pixels[0]).toEqual([0, 0, 0, 0]);
+    expect(png.pixels[1]).toEqual([17, 24, 39, 255]);
+
+    await page
+      .getByRole("group", { name: "Export format" })
+      .getByRole("button", { name: "WebP" })
+      .click();
+    const webpPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download WebP image" }).click();
+    const webpDownload = await webpPromise;
+    expect(webpDownload.suggestedFilename()).toBe(
+      "background-photo-background.webp",
+    );
+    const webpPath = await webpDownload.path();
+    if (!webpPath) throw new Error("WebP download had no path");
+    const webpBytes = await readFile(webpPath);
+    expect(webpBytes.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(webpBytes.subarray(8, 12).toString("ascii")).toBe("WEBP");
+    const webp = await sampleImagePixels(page, webpBytes, [
+      { x: 0, y: 0 },
+      { x: 80, y: 60 },
+    ]);
+    expect(webp.pixels[0]?.[3]).toBe(0);
+    const [webpRed, webpGreen, webpBlue, webpAlpha] = webp.pixels[1] ?? [];
+    expect(webpAlpha).toBe(255);
+    expect(Math.abs((webpRed ?? 0) - 17)).toBeLessThan(10);
+    expect(Math.abs((webpGreen ?? 0) - 24)).toBeLessThan(10);
+    expect(Math.abs((webpBlue ?? 0) - 39)).toBeLessThan(10);
+
+    await page
+      .getByRole("group", { name: "Export format" })
+      .getByRole("button", { name: "JPG" })
+      .click();
+    const jpgPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download JPG image" }).click();
+    const jpgDownload = await jpgPromise;
+    const jpgPath = await jpgDownload.path();
+    if (!jpgPath) throw new Error("JPG download had no path");
+    const jpg = await sampleImagePixels(page, await readFile(jpgPath), [
+      { x: 0, y: 0 },
+      { x: 80, y: 60 },
+    ]);
+    expect(jpg.pixels[0]?.[3]).toBe(255);
+    expect(jpg.pixels[0]?.[0]).toBeGreaterThan(240);
+    expect(jpg.pixels[0]?.[1]).toBeGreaterThan(240);
+    expect(jpg.pixels[0]?.[2]).toBeGreaterThan(240);
+  });
+
   test("fills a form without flattening", async ({ page }) => {
     await upload(page, ["sample-form.pdf"]);
     await page
@@ -585,5 +804,35 @@ test.describe("mobile layout", () => {
     });
     await expect(compressButton).toBeVisible();
     await expectInViewport(compressButton, 320);
+  });
+
+  test("edits an image background in the mobile sheet", async ({ page }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Edit image background" }).click();
+    await expect(
+      page.getByRole("img", { name: "Background preview" }),
+    ).toBeVisible();
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+
+    await page
+      .getByRole("group", { name: "Background replacement" })
+      .getByRole("button", { name: "Color" })
+      .click();
+    await expect
+      .poll(() => previewPixel(page, 0, 0))
+      .toEqual([255, 255, 255, 255]);
+    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const dialog = page.getByRole("dialog");
+      await expectInViewport(dialog, width);
+      const download = page.getByRole("button", {
+        name: "Download PNG image",
+      });
+      await download.scrollIntoViewIfNeeded();
+      await expect(download).toBeVisible();
+      await expectInViewport(download, width);
+    }
   });
 });

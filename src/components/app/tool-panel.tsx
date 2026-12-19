@@ -1,5 +1,6 @@
 "use client";
 
+import { BackgroundPanel } from "@/components/tools/background-panel";
 import { CompressPanel } from "@/components/tools/compress-panel";
 import { ConvertPanel } from "@/components/tools/convert-panel";
 import { FillSignPanel } from "@/components/tools/fill-sign-panel";
@@ -30,6 +31,8 @@ export function ToolPanel({ close }: { close?: () => void }) {
       return <PageNumbersPanel close={close} />;
     case "fill-sign":
       return <FillSignPanel close={close} />;
+    case "background":
+      return <BackgroundPanel close={close} />;
     default:
       return null;
   }

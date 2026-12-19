@@ -1,0 +1,233 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildAlphaMask,
+  compositeBackground,
+  detectBackgroundMask,
+  flattenImage,
+  parseHexColor,
+  type BackgroundReplacement,
+} from "./image-background";
+import type { PixelBuffer } from "./pixels";
+
+type Rgba = [number, number, number, number];
+
+/** Builds a PixelBuffer from an ASCII map: "." = transparent, "#" = ink, "w" = white paper. */
+function fromMap(rows: string[]): PixelBuffer {
+  const height = rows.length;
+  const width = rows[0]?.length ?? 0;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    const row = rows[y] ?? "";
+    for (let x = 0; x < width; x += 1) {
+      const offset = (y * width + x) * 4;
+      const [r, g, b, a] = pixelFor(row[x] ?? ".");
+      data[offset] = r;
+      data[offset + 1] = g;
+      data[offset + 2] = b;
+      data[offset + 3] = a;
+    }
+  }
+  return { data, width, height };
+}
+
+function pixelFor(symbol: string): Rgba {
+  if (symbol === "#") return [17, 24, 39, 255];
+  if (symbol === "w") return [255, 255, 255, 255];
+  if (symbol === "c") return [240, 242, 248, 255];
+  if (symbol === "r") return [220, 40, 40, 255];
+  return [0, 0, 0, 0];
+}
+
+function at(image: PixelBuffer, x: number, y: number): Rgba {
+  const offset = (y * image.width + x) * 4;
+  return [
+    image.data[offset] ?? -1,
+    image.data[offset + 1] ?? -1,
+    image.data[offset + 2] ?? -1,
+    image.data[offset + 3] ?? -1,
+  ];
+}
+
+function solid(width: number, height: number, rgba: Rgba): PixelBuffer {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let offset = 0; offset < data.length; offset += 4) {
+    data[offset] = rgba[0];
+    data[offset + 1] = rgba[1];
+    data[offset + 2] = rgba[2];
+    data[offset + 3] = rgba[3];
+  }
+  return { data, width, height };
+}
+
+describe("parseHexColor", () => {
+  it("parses long and short hex colors", () => {
+    expect(parseHexColor("#ff8000")).toEqual({ r: 255, g: 128, b: 0 });
+    expect(parseHexColor("#0f0")).toEqual({ r: 0, g: 255, b: 0 });
+  });
+
+  it("falls back to white for invalid values", () => {
+    expect(parseHexColor("nope")).toEqual({ r: 255, g: 255, b: 255 });
+  });
+});
+
+describe("detectBackgroundMask", () => {
+  it("selects the border-connected background and keeps the subject", () => {
+    const mask = detectBackgroundMask(
+      fromMap(["wwwww", "ww#ww", "ww#ww", "wwwww"]),
+      { tolerance: 10 },
+    );
+    expect(mask[0]).toBe(1);
+    expect(mask[1 * 5 + 2]).toBe(0);
+    expect(mask[2 * 5 + 2]).toBe(0);
+  });
+
+  it("does not leak into enclosed interior regions", () => {
+    const mask = detectBackgroundMask(
+      fromMap(["wwwww", "w###w", "w#w#w", "w###w", "wwwww"]),
+      { tolerance: 10 },
+    );
+    // The white hole in the middle is not connected to the border.
+    expect(mask[2 * 5 + 2]).toBe(0);
+    expect(mask[0]).toBe(1);
+  });
+
+  it("removes near-matching colors once tolerance allows it", () => {
+    const image = fromMap(["ccccc", "ccwcc", "cc#cc", "ccccc", "ccccc"]);
+    const strict = detectBackgroundMask(image, { tolerance: 1 });
+    expect(strict[0]).toBe(1);
+    expect(strict[1 * 5 + 2]).toBe(0);
+    const loose = detectBackgroundMask(image, { tolerance: 10 });
+    expect(loose[1 * 5 + 2]).toBe(1);
+    expect(loose[2 * 5 + 2]).toBe(0);
+  });
+
+  it("keeps a subject that touches the frame edge", () => {
+    const mask = detectBackgroundMask(
+      fromMap(["wwwww", "ww#ww", "ww#ww", "ww#ww", "ww#ww"]),
+      { tolerance: 10 },
+    );
+    expect(mask[0]).toBe(1);
+    expect(mask[1 * 5 + 2]).toBe(0);
+    expect(mask[4 * 5 + 2]).toBe(0);
+    expect(mask[4 * 5 + 0]).toBe(1);
+  });
+
+  it("treats transparent pixels as background", () => {
+    const mask = detectBackgroundMask(fromMap([".#."]), { tolerance: 0 });
+    expect(mask[0]).toBe(1);
+    expect(mask[1]).toBe(0);
+    expect(mask[2]).toBe(1);
+  });
+});
+
+describe("buildAlphaMask", () => {
+  const image = fromMap(["wwwww", "ww#ww", "wwwww"]);
+  const mask = detectBackgroundMask(image, { tolerance: 10 });
+
+  it("is binary without feathering", () => {
+    const alpha = buildAlphaMask(image, mask, false);
+    expect(alpha[0]).toBe(0);
+    expect(alpha[1 * 5 + 2]).toBe(255);
+  });
+
+  it("softens the subject edge when feathering", () => {
+    const alpha = buildAlphaMask(image, mask, true);
+    const edge = alpha[1 * 5 + 2] ?? 0;
+    expect(edge).toBeGreaterThan(0);
+    expect(edge).toBeLessThan(255);
+    // The single subject pixel is fully surrounded by background.
+    const interiorMask = detectBackgroundMask(
+      fromMap(["wwwww", "w###w", "w###w", "w###w", "wwwww"]),
+      { tolerance: 10 },
+    );
+    const interiorAlpha = buildAlphaMask(
+      fromMap(["wwwww", "w###w", "w###w", "w###w", "wwwww"]),
+      interiorMask,
+      true,
+    );
+    expect(interiorAlpha[2 * 5 + 2]).toBe(255);
+  });
+
+  it("preserves partial source alpha on subject pixels", () => {
+    const translucent = fromMap(["wwwww", "ww#ww", "wwwww"]);
+    translucent.data[(1 * 5 + 2) * 4 + 3] = 128;
+    const alpha = buildAlphaMask(translucent, mask, false);
+    expect(alpha[1 * 5 + 2]).toBe(128);
+  });
+});
+
+describe("compositeBackground", () => {
+  const image = fromMap(["www", "w#w", "www"]);
+  const mask = detectBackgroundMask(image, { tolerance: 10 });
+  const alpha = buildAlphaMask(image, mask, false);
+
+  it("outputs transparency for background pixels", () => {
+    const result = compositeBackground(image, alpha, { kind: "transparent" });
+    expect(at(result, 0, 0)[3]).toBe(0);
+    expect(at(result, 1, 1)).toEqual([17, 24, 39, 255]);
+  });
+
+  it("fills background pixels with a solid color", () => {
+    const result = compositeBackground(image, alpha, {
+      kind: "color",
+      color: "#ff0000",
+    });
+    expect(at(result, 0, 0)).toEqual([255, 0, 0, 255]);
+    expect(at(result, 1, 1)).toEqual([17, 24, 39, 255]);
+  });
+
+  it("covers the frame with a background image in cover mode", () => {
+    const replacement: BackgroundReplacement = {
+      kind: "image",
+      image: solid(2, 2, [220, 40, 40, 255]),
+      fit: "cover",
+      opacity: 1,
+    };
+    const result = compositeBackground(image, alpha, replacement);
+    expect(at(result, 0, 0)).toEqual([220, 40, 40, 255]);
+    expect(at(result, 1, 1)).toEqual([17, 24, 39, 255]);
+  });
+
+  it("respects background image opacity", () => {
+    const replacement: BackgroundReplacement = {
+      kind: "image",
+      image: solid(2, 2, [220, 40, 40, 255]),
+      fit: "cover",
+      opacity: 0.5,
+    };
+    const result = compositeBackground(image, alpha, replacement);
+    expect(at(result, 0, 0)[3]).toBeGreaterThan(100);
+    expect(at(result, 0, 0)[3]).toBeLessThan(150);
+  });
+
+  it("letterboxes in contain mode with transparency", () => {
+    const wide = solid(6, 2, [220, 40, 40, 255]);
+    const square = fromMap(["www", "www", "www"]);
+    const squareMask = detectBackgroundMask(square, { tolerance: 10 });
+    const squareAlpha = buildAlphaMask(square, squareMask, false);
+    const result = compositeBackground(square, squareAlpha, {
+      kind: "image",
+      image: wide,
+      fit: "contain",
+      opacity: 1,
+    });
+    // The 6x2 image is centered as a 3x1 strip inside the 3x3 frame.
+    expect(at(result, 0, 0)[3]).toBe(0);
+    expect(at(result, 0, 1)[3]).toBe(255);
+    expect(at(result, 0, 1)[0]).toBe(220);
+    expect(at(result, 2, 1)[0]).toBe(220);
+    expect(at(result, 0, 2)[3]).toBe(0);
+  });
+});
+
+describe("flattenImage", () => {
+  it("blends transparency onto white for opaque exports", () => {
+    const result = flattenImage(
+      fromMap(["w", "."]),
+      { r: 255, g: 255, b: 255 },
+    );
+    expect(at(result, 0, 0)).toEqual([255, 255, 255, 255]);
+    expect(at(result, 0, 1)).toEqual([255, 255, 255, 255]);
+  });
+});

@@ -34,6 +34,7 @@ const TOOL_ACCENTS: Record<ToolId, string> = {
   watermark: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
   "page-numbers": "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400",
   "fill-sign": "bg-orange-500/10 text-orange-600 dark:text-orange-400",
+  background: "bg-pink-500/10 text-pink-600 dark:text-pink-400",
 };
 
 const STEPS = [
@@ -75,7 +76,12 @@ export function Landing() {
     if (result.pdfCount > 0) {
       setTool(pendingTool.current);
     } else if (result.imageCount > 0) {
-      setTool(pendingTool.current === "compress" ? "compress" : "convert");
+      const imageTool = pendingTool.current;
+      setTool(
+        imageTool === "compress" || imageTool === "background"
+          ? imageTool
+          : "convert",
+      );
     } else if (result.wordCount > 0) {
       setTool("convert");
     }
@@ -141,8 +147,9 @@ export function Landing() {
               </h1>
               <p className="mx-auto max-w-2xl text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">
                 Merge, organize, split, compress, convert, watermark, number,
-                fill, and sign PDFs. Compress images and convert PDF ↔ Word
-                too — all inside your browser. Your files never leave this tab.
+                fill, and sign PDFs. Compress images, remove or replace image
+                backgrounds, and convert PDF ↔ Word too — all inside your
+                browser. Your files never leave this tab.
               </p>
             </div>
 
