@@ -47,15 +47,16 @@ export function SignatureDialog({
         <DialogHeader>
           <DialogTitle>Create a signature</DialogTitle>
           <DialogDescription>
-            Draw with a pointer or type your name. Signatures live in memory for
-            this session only and are cleared when you reload.
+            Draw with a pointer, type your name, or upload a signature image.
+            Signatures live in memory for this session only and are cleared when
+            you reload.
           </DialogDescription>
         </DialogHeader>
         <SignatureCapture
           onSave={(captured) => {
             const signature: SignatureAsset = {
               id: createId(),
-              name: `Signature ${count + 1}`,
+              name: captured.name ?? `Signature ${count + 1}`,
               dataUrl: captured.dataUrl,
               width: captured.width,
               height: captured.height,

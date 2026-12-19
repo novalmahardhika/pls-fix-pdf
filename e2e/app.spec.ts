@@ -423,6 +423,97 @@ test.describe("landing and workspace", () => {
     expect(draw.width).toBeCloseTo(0.28 * displayWidth, 0);
   });
 
+  test("uploads a signature image with an auto-removed or solid background", async ({
+    page,
+  }) => {
+    await upload(page, ["sample-3p.pdf"]);
+
+    await page
+      .getByRole("button", { name: "Fill & sign", exact: true })
+      .click();
+    await page.getByRole("tab", { name: "Sign" }).click();
+    await page.getByRole("button", { name: "New signature" }).click();
+    await page.getByRole("tab", { name: "Upload" }).click();
+    await page
+      .getByLabel("Signature image file")
+      .setInputFiles(fixture("signature-photo.png"));
+
+    const preview = page.getByRole("img", {
+      name: "Preview of signature-photo",
+    });
+    await expect(preview).toBeVisible();
+    const removeWhite = page.getByRole("switch", {
+      name: "Remove white background",
+    });
+    await expect(removeWhite).toBeChecked();
+
+    // The opaque photo keeps its 240x96 frame while the background is solid.
+    await removeWhite.click();
+    await expect(removeWhite).not.toBeChecked();
+    await expect(preview).toHaveJSProperty("naturalWidth", 240);
+    await expect(preview).toHaveJSProperty("naturalHeight", 96);
+
+    // Auto-removal turns white paper transparent and trims to the ink.
+    await removeWhite.click();
+    await expect
+      .poll(async () =>
+        preview.evaluate(
+          (image: HTMLImageElement) => image.naturalWidth / image.naturalHeight,
+        ),
+      )
+      .toBeCloseTo(208 / 64, 1);
+
+    await page.getByRole("button", { name: "Use image" }).click();
+    await expect(
+      page.getByRole("button", { name: /signature-photo on page 1/ }),
+    ).toBeVisible();
+
+    const { document } = await readDownloadedPdf(page, "Place signature");
+    const draws = imageDrawTransforms(document, 0);
+    expect(draws).toHaveLength(1);
+    const draw = draws[0];
+    if (!draw) throw new Error("Uploaded signature image was not drawn");
+    expect(draw.width).toBeCloseTo(0.28 * 595, 0);
+    expect(draw.width / draw.height).toBeCloseTo(208 / 64, 1);
+  });
+
+  test("uses a transparent PNG signature upload as-is", async ({ page }) => {
+    await upload(page, ["sample-3p.pdf"]);
+
+    await page
+      .getByRole("button", { name: "Fill & sign", exact: true })
+      .click();
+    await page.getByRole("tab", { name: "Sign" }).click();
+    await page.getByRole("button", { name: "New signature" }).click();
+    await page.getByRole("tab", { name: "Upload" }).click();
+    await page
+      .getByLabel("Signature image file")
+      .setInputFiles(fixture("signature.png"));
+
+    const preview = page.getByRole("img", { name: "Preview of signature" });
+    await expect(preview).toBeVisible();
+    const removeWhite = page.getByRole("switch", {
+      name: "Remove white background",
+    });
+    // Transparent PNGs default to keeping their alpha, only trimming borders.
+    await expect(removeWhite).not.toBeChecked();
+    await expect
+      .poll(async () =>
+        preview.evaluate(
+          (image: HTMLImageElement) => image.naturalWidth / image.naturalHeight,
+        ),
+      )
+      .toBeCloseTo(208 / 64, 1);
+
+    await page.getByRole("button", { name: "Use image" }).click();
+    const { document } = await readDownloadedPdf(page, "Place signature");
+    const draws = imageDrawTransforms(document, 0);
+    expect(draws).toHaveLength(1);
+    const draw = draws[0];
+    if (!draw) throw new Error("Uploaded PNG signature was not drawn");
+    expect(draw.width / draw.height).toBeCloseTo(208 / 64, 1);
+  });
+
   test("fills a form without flattening", async ({ page }) => {
     await upload(page, ["sample-form.pdf"]);
     await page

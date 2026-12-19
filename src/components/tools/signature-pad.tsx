@@ -7,23 +7,21 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { EraserIcon, PenLineIcon, TypeIcon } from "lucide-react";
+import { EraserIcon, ImageUpIcon, PenLineIcon, TypeIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { CapturedSignature } from "@/lib/signature-image";
 import { cn } from "@/lib/utils";
+import { UploadPad } from "./signature-upload";
 
 const CANVAS_WIDTH = 640;
 const CANVAS_HEIGHT = 220;
 const INK = "#111827";
 
-export interface CapturedSignature {
-  dataUrl: string;
-  width: number;
-  height: number;
-}
+export type { CapturedSignature } from "@/lib/signature-image";
 
 function setupCanvas(canvas: HTMLCanvasElement) {
   canvas.width = CANVAS_WIDTH;
@@ -226,12 +224,19 @@ export function SignatureCapture({
           <TypeIcon aria-hidden="true" />
           Type
         </TabsTrigger>
+        <TabsTrigger value="upload">
+          <ImageUpIcon aria-hidden="true" />
+          Upload
+        </TabsTrigger>
       </TabsList>
       <TabsContent value="draw" className="pt-3">
         <DrawPad onSave={onSave} />
       </TabsContent>
       <TabsContent value="type" className="pt-3">
         <TypedPad onSave={onSave} />
+      </TabsContent>
+      <TabsContent value="upload" className="pt-3">
+        <UploadPad onSave={onSave} />
       </TabsContent>
     </Tabs>
   );
