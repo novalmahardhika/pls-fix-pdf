@@ -6,6 +6,10 @@ import type {
 } from "pdfjs-dist";
 
 import { PDFJS_BASE, PREVIEW_QUALITY } from "@/lib/config";
+import {
+  extractEditableTextLines,
+  type EditableTextLine,
+} from "@/lib/edit/pdf-edit";
 import type {
   FormField,
   FormFieldKind,
@@ -209,6 +213,62 @@ export async function getPageSize(
     rotation: (page.rotate + rotation) % 360,
   });
   return { width: viewport.width, height: viewport.height };
+}
+
+export interface PageViewportInfo {
+  width: number;
+  height: number;
+  /** pdf.js viewport transform (PDF user space to displayed page space). */
+  transform: number[];
+}
+
+export async function getPageViewportInfo(
+  sourceId: string,
+  bytes: Uint8Array,
+  pageIndex: number,
+  rotation: number,
+): Promise<PageViewportInfo> {
+  const pdf = await loadPdfDocument(sourceId, bytes);
+  const page = await pdf.getPage(pageIndex + 1);
+  const viewport = page.getViewport({
+    scale: 1,
+    rotation: (page.rotate + rotation) % 360,
+  });
+  return {
+    width: viewport.width,
+    height: viewport.height,
+    transform: viewport.transform,
+  };
+}
+
+/**
+ * Extracts editable text lines in unrotated PDF points. The page is read at
+ * rotation 0 so edits stay glued to the page content if it is rotated later.
+ */
+export async function getEditableTextLines(
+  sourceId: string,
+  bytes: Uint8Array,
+  pageIndex: number,
+): Promise<EditableTextLine[]> {
+  const pdf = await loadPdfDocument(sourceId, bytes);
+  const page = await pdf.getPage(pageIndex + 1);
+  const content = await page.getTextContent();
+  const styles: Record<string, { fontFamily?: string }> = content.styles;
+  const items = content.items.flatMap((item) =>
+    "str" in item
+      ? [
+          {
+            str: item.str,
+            transform: item.transform,
+            width: item.width,
+            height: item.height,
+            fontFamily: styles[item.fontName]?.fontFamily,
+          },
+        ]
+      : [],
+  );
+  page.cleanup();
+  return extractEditableTextLines(items);
 }
 
 export interface RenderedPage {

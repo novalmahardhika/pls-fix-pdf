@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import {
   FileImage,
+  FilePenLineIcon,
   Files,
   Hash,
   LayoutGrid,
@@ -80,6 +81,14 @@ export const TOOLS: readonly ToolMeta[] = [
     icon: Hash,
   },
   {
+    id: "edit",
+    name: "Edit",
+    tagline: "Change text in place",
+    description:
+      "Replace existing text or add new text directly on the page, then download the edited PDF without a Word round-trip.",
+    icon: FilePenLineIcon,
+  },
+  {
     id: "fill-sign",
     name: "Fill & sign",
     tagline: "Forms and signatures",
@@ -92,7 +101,7 @@ export const TOOLS: readonly ToolMeta[] = [
     name: "Background",
     tagline: "Remove or replace image backgrounds",
     description:
-      "Automatically remove a solid image background, refine it with a brush or polygonal lasso with optional rounded corners in a large preview, and replace it with transparency, a solid color, or another image.",
+      "Remove an image background and replace it with transparency, a solid color, or another image.",
     icon: Palette,
   },
 ] as const;

@@ -110,6 +110,10 @@ function imageDrawTransforms(
   return draws;
 }
 
+function hexEncoded(text: string): string {
+  return Buffer.from(text, "latin1").toString("hex").toUpperCase();
+}
+
 function fixture(name: string): string {
   return path.join(FIXTURES, name);
 }
@@ -464,7 +468,15 @@ test.describe("landing and workspace", () => {
     };
     expect(placed.xRatio).toBeCloseTo(0.3, 2);
     expect(placed.yRatio).toBeCloseTo(0.35, 2);
+
+    // The organize grid mirrors the placement on the page card.
+    await page.getByRole("button", { name: "Organize", exact: true }).click();
     await expect(page.locator("[data-page-signature-overlay]")).toHaveCount(1);
+    await page.getByRole("button", { name: "Fill & sign", exact: true }).click();
+    await page.getByRole("tab", { name: "Sign" }).click();
+    await expect(
+      page.getByRole("group", { name: /Signature placement preview for page 1/ }),
+    ).toBeVisible();
 
     const { document } = await readDownloadedPdf(page, "Place signature");
     const signedPage = document.getPages()[0];
@@ -578,6 +590,91 @@ test.describe("landing and workspace", () => {
     const draw = draws[0];
     if (!draw) throw new Error("Uploaded PNG signature was not drawn");
     expect(draw.width / draw.height).toBeCloseTo(208 / 64, 1);
+  });
+
+  test("signs on the main workspace stage and moves between pages", async ({
+    page,
+  }) => {
+    await upload(page, ["sample-3p.pdf"]);
+
+    await page
+      .getByRole("button", { name: "Fill & sign", exact: true })
+      .click();
+    await page.getByRole("tab", { name: "Sign" }).click();
+
+    // The Sign tab swaps the page grid for the large signing stage, and the
+    // panel keeps no second interactive preview on desktop.
+    const stageOne = page.getByRole("group", {
+      name: "Signature placement preview for page 1",
+    });
+    await expect(stageOne).toBeVisible();
+    // The organize grid is gone: its page-card controls are unmounted.
+    await expect(
+      page.getByRole("button", { name: "Actions for page 1" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("group", { name: /Signature placement preview/ }),
+    ).toHaveCount(1);
+
+    await page.getByRole("button", { name: "New signature" }).click();
+    await page.getByRole("tab", { name: "Type" }).click();
+    await page.getByLabel("Name for typed signature").fill("Basel");
+    await page.getByRole("button", { name: "Use typed signature" }).click();
+
+    const signatureOne = page.getByRole("button", {
+      name: /Signature 1 on page 1/,
+    });
+    await expect(signatureOne).toBeVisible();
+    await expect(page.getByText("Page 1 of 3")).toBeVisible();
+
+    // Page 2 starts empty; clicking the stage places the signature there.
+    await page.getByRole("button", { name: "Next page" }).click();
+    const stageTwo = page.getByRole("group", {
+      name: "Signature placement preview for page 2",
+    });
+    await expect(stageTwo).toBeVisible();
+    await expect(page.getByText("Page 2 of 3")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Signature 1 on page 2/ }),
+    ).toHaveCount(0);
+
+    const stageBox = await stageTwo.boundingBox();
+    if (!stageBox) throw new Error("Missing signing stage box");
+    await page.mouse.click(
+      stageBox.x + stageBox.width * 0.3,
+      stageBox.y + stageBox.height * 0.4,
+    );
+    const signatureTwo = page.getByRole("button", {
+      name: /Signature 1 on page 2/,
+    });
+    await expect(signatureTwo).toBeVisible();
+
+    // Navigating back keeps the page-1 placement intact.
+    await page.getByRole("button", { name: "Previous page" }).click();
+    await expect(stageOne).toBeVisible();
+    await expect(signatureOne).toBeVisible();
+
+    const { document } = await readDownloadedPdf(page, "Place 2 signatures");
+    const firstDraws = imageDrawTransforms(document, 0);
+    const secondDraws = imageDrawTransforms(document, 1);
+    expect(firstDraws).toHaveLength(1);
+    expect(secondDraws).toHaveLength(1);
+    expect(firstDraws[0]?.width).toBeCloseTo(0.28 * 595, 0);
+    const secondDraw = secondDraws[0];
+    if (!secondDraw) throw new Error("Signature was not drawn on page 2");
+    // Page 2 of the fixture is landscape and unrotated.
+    const secondPage = document.getPages()[1];
+    const secondSize = secondPage.getSize();
+    expect(secondPage.getRotation().angle).toBe(0);
+    expect(secondDraw.width).toBeCloseTo(0.28 * secondSize.width, 0);
+    // The click landed at 30% / 40% of the page; PDF y grows upward. Allow
+    // for sub-pixel rounding of the pointer position.
+    expect(
+      Math.abs(secondDraw.center.x - 0.3 * secondSize.width),
+    ).toBeLessThan(4);
+    expect(
+      Math.abs(secondDraw.center.y - (1 - 0.4) * secondSize.height),
+    ).toBeLessThan(4);
   });
 
   test("removes an image background and replaces it with a solid color", async ({
@@ -1238,6 +1335,86 @@ test.describe("landing and workspace", () => {
     expect(png.pixels[2]).toEqual([17, 24, 39, 255]);
   });
 
+  test("snaps magnetic lasso points to image edges before removal", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+    const canvas = page.getByRole("img", { name: "Background preview" });
+    await expect(canvas).toBeVisible();
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 47, 58)).toEqual([17, 24, 39, 255]);
+
+    const clickPoint = async (x: number, y: number) => {
+      const box = await canvas.boundingBox();
+      if (!box) throw new Error("Missing preview canvas box");
+      await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+    };
+
+    await page
+      .getByRole("group", { name: "Selection tool" })
+      .getByRole("button", { name: "Magnetic lasso", exact: true })
+      .click();
+    await expect(page.getByText("Snap radius", { exact: true })).toBeVisible();
+    await expect(page.getByText("6%", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Edge sensitivity", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "Click near an edge on the preview; points snap to it automatically.",
+      ),
+    ).toBeVisible();
+
+    // Click just right of the subject's left edge, just left of its right
+    // edge, and just below its top edge: each point snaps onto that edge.
+    await clickPoint(0.3, 0.5);
+    await clickPoint(0.7, 0.5);
+    await clickPoint(0.5, 0.3);
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+
+    // (47, 58) sits inside the snapped triangle but outside the triangle the
+    // raw clicks would have drawn, so it proves the points were pulled to
+    // the edges before the selection was staged.
+    await expect
+      .poll(() => previewOverlayAlpha(page, 47, 58))
+      .toBeGreaterThan(50);
+    await expect
+      .poll(() => previewOverlayAlpha(page, 80, 45))
+      .toBeGreaterThan(50);
+    expect(await previewOverlayAlpha(page, 50, 80)).toBe(0);
+    expect(await previewPixel(page, 80, 45)).toEqual([17, 24, 39, 255]);
+
+    await page
+      .getByRole("button", { name: "Remove selected", exact: true })
+      .click();
+    await expect.poll(() => previewPixel(page, 47, 58)).toEqual([0, 0, 0, 0]);
+    await expect.poll(() => previewPixel(page, 80, 45)).toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 50, 80)).toEqual([17, 24, 39, 255]);
+
+    // The full-resolution export reuses the snapped geometry.
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download PNG image" }).click();
+    const download = await downloadPromise;
+    const filePath = await download.path();
+    if (!filePath) throw new Error("PNG download had no path");
+    const png = await sampleImagePixels(page, await readFile(filePath), [
+      { x: 47, y: 58 },
+      { x: 80, y: 45 },
+      { x: 50, y: 80 },
+    ]);
+    expect(png.width).toBe(160);
+    expect(png.height).toBe(120);
+    expect(png.pixels[0]).toEqual([0, 0, 0, 0]);
+    expect(png.pixels[1]).toEqual([0, 0, 0, 0]);
+    expect(png.pixels[2]).toEqual([17, 24, 39, 255]);
+  });
+
   test("fills a form without flattening", async ({ page }) => {
     await upload(page, ["sample-form.pdf"]);
     await page
@@ -1259,6 +1436,92 @@ test.describe("landing and workspace", () => {
     expect(form.getTextField("fullName").getText()).toBe("Basel");
     expect(form.getDropdown("color").getSelected()).toEqual(["Green"]);
     expect(form.getCheckBox("agree").isChecked()).toBe(true);
+  });
+
+  test("replaces existing text and adds new text in place", async ({
+    page,
+  }) => {
+    await upload(page, ["sample-3p.pdf"]);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+
+    const stage = page.getByRole("group", {
+      name: "Edit preview for page 1",
+    });
+    await expect(stage).toBeVisible();
+    await expect(page.getByText("Page 1 of 3")).toBeVisible();
+
+    const lineButton = page.getByRole("button", {
+      name: "Edit text on page: Sample page 1",
+    });
+    await expect(lineButton).toBeVisible();
+    await lineButton.click();
+
+    const textInput = page.getByLabel("Text", { exact: true });
+    await expect(textInput).toHaveValue("Sample page 1");
+    await textInput.fill("Edited invoice");
+    await page.getByLabel("Font", { exact: true }).selectOption("times");
+    await page.getByRole("button", { name: "Bold" }).click();
+    await page.getByRole("button", { name: "Apply text" }).click();
+
+    const preview = page.getByRole("button", {
+      name: "Edited text: Edited invoice",
+    });
+    await expect(preview).toBeVisible();
+    await expect(page.getByText("1 pending edit")).toBeVisible();
+
+    await page
+      .getByRole("button", { name: "Add text", exact: true })
+      .click();
+    await expect(
+      page.getByText(/Click a spot on the page to place the new text/),
+    ).toBeVisible();
+    const box = await stage.boundingBox();
+    if (!box) throw new Error("Missing edit stage box");
+    await page.mouse.click(
+      box.x + box.width * 0.25,
+      box.y + box.height * 0.55,
+    );
+    await expect(
+      page.getByRole("button", { name: "Place text" }),
+    ).toBeVisible();
+    await page.getByLabel("Text", { exact: true }).fill("Added note");
+    await page.getByRole("button", { name: "Place text" }).click();
+    await expect(
+      page.getByRole("button", { name: "Added text: Added note" }),
+    ).toBeVisible();
+    await expect(page.getByText("2 pending edits")).toBeVisible();
+
+    const { document } = await readDownloadedPdf(page, "Apply edits");
+    expect(document.getPageCount()).toBe(3);
+    const firstPage = pageContent(document, 0);
+    expect(firstPage).toContain(hexEncoded("Edited invoice"));
+    expect(firstPage).toContain(hexEncoded("Added note"));
+    expect(pageContent(document, 1)).not.toContain(hexEncoded("Added note"));
+  });
+
+  test("deletes text and keeps the page rotation", async ({ page }) => {
+    await upload(page, ["sample-3p.pdf"]);
+    await page.getByRole("button", { name: "Actions for page 1" }).click();
+    await page.getByRole("menuitem", { name: "Rotate right" }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+
+    const lineButton = page.getByRole("button", {
+      name: "Edit text on page: Sample page 1",
+    });
+    await expect(lineButton).toBeVisible();
+    await lineButton.click();
+    await page.getByLabel("Text", { exact: true }).fill("");
+    await page.getByRole("button", { name: "Delete text" }).click();
+    await expect(
+      page.getByRole("button", { name: "Deleted text: Sample page 1" }),
+    ).toBeVisible();
+
+    const { document } = await readDownloadedPdf(page, "Apply edits");
+    expect(document.getPages()[0]?.getRotation().angle).toBe(90);
+    const firstPage = pageContent(document, 0);
+    // Deleting text paints only the cover rectangle: a filled path, no new text.
+    expect(firstPage).toMatch(/^f$/m);
+    expect(firstPage).not.toContain(hexEncoded("Edited invoice"));
   });
 });
 
@@ -1339,5 +1602,79 @@ test.describe("mobile layout", () => {
       await expect(download).toBeVisible();
       await expectInViewport(download, width);
     }
+  });
+
+  test("signs with the sheet stage and the main workspace stage", async ({
+    page,
+  }) => {
+    await upload(page, ["sample-3p.pdf"]);
+    await page
+      .getByRole("button", { name: "Fill & sign", exact: true })
+      .click();
+    await page.getByRole("tab", { name: "Sign" }).click();
+
+    // With the sheet open the compact panel stage is the only interactive
+    // one; the main area shows a placeholder instead of a second canvas.
+    const dialog = page.getByRole("dialog");
+    const compactStage = dialog.getByRole("group", {
+      name: "Signature placement preview for page 1",
+    });
+    await expect(compactStage).toBeVisible();
+    await expect(
+      page.getByText("Adjust the placement in the Fill & sign panel."),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "New signature" }).click();
+    await page.getByRole("tab", { name: "Type" }).click();
+    await page.getByLabel("Name for typed signature").fill("Basel");
+    await page.getByRole("button", { name: "Use typed signature" }).click();
+    await expect(
+      dialog.getByRole("button", { name: /Signature 1 on page 1/ }),
+    ).toBeVisible();
+
+    // Closing the sheet hands interaction back to the main workspace stage.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(
+      page.getByRole("group", {
+        name: "Signature placement preview for page 1",
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Signature 1 on page 1/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Adjust the placement in the Fill & sign panel."),
+    ).toHaveCount(0);
+  });
+
+  test("edits text in the mobile sheet", async ({ page }) => {
+    await upload(page, ["sample-3p.pdf"]);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(
+      page.getByText("Edit text in the Edit panel."),
+    ).toBeVisible();
+
+    await dialog
+      .getByRole("button", { name: "Sample page 1", exact: true })
+      .click();
+    await dialog.getByLabel("Text", { exact: true }).fill("Mobile edit");
+    await dialog.getByRole("button", { name: "Apply text" }).click();
+    await expect(dialog.getByText("1 pending edit")).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Edited text: Mobile edit" }),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Open tool settings" }).click();
+    const reopened = page.getByRole("dialog");
+    await expect(reopened).toBeVisible();
+    const { document } = await readDownloadedPdf(page, "Apply edits");
+    expect(pageContent(document, 0)).toContain(hexEncoded("Mobile edit"));
   });
 });

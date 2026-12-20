@@ -21,6 +21,8 @@ export interface SignaturePlacementDraft {
 interface SigningState {
   placements: SignaturePlacementDraft[];
   selectedPlacementId: string | null;
+  /** Signature chosen for placement; falls back to the newest signature. */
+  selectedSignatureId: string | null;
   addPlacement: (input: Omit<SignaturePlacementDraft, "id">) => string;
   updatePlacement: (
     id: string,
@@ -28,6 +30,7 @@ interface SigningState {
   ) => void;
   removePlacement: (id: string) => void;
   selectPlacement: (id: string | null) => void;
+  selectSignature: (id: string | null) => void;
   keepPlacementsForPages: (pageIds: Iterable<string>) => void;
   removePlacementsForSignature: (signatureId: string) => void;
   clearPlacements: () => void;
@@ -36,6 +39,7 @@ interface SigningState {
 export const useSigningStore = create<SigningState>()((set) => ({
   placements: [],
   selectedPlacementId: null,
+  selectedSignatureId: null,
 
   addPlacement: (input) => {
     const id = createId();
@@ -75,6 +79,8 @@ export const useSigningStore = create<SigningState>()((set) => ({
 
   selectPlacement: (selectedPlacementId) => set({ selectedPlacementId }),
 
+  selectSignature: (selectedSignatureId) => set({ selectedSignatureId }),
+
   keepPlacementsForPages: (pageIds) =>
     set((state) => {
       if (state.placements.length === 0) return state;
@@ -100,9 +106,16 @@ export const useSigningStore = create<SigningState>()((set) => ({
       const placements = state.placements.filter(
         (placement) => placement.signatureId !== signatureId,
       );
-      if (placements.length === state.placements.length) return state;
+      const selectedSignatureId =
+        state.selectedSignatureId === signatureId
+          ? null
+          : state.selectedSignatureId;
+      const placementsIntact = placements.length === state.placements.length;
+      const selectionIntact = selectedSignatureId === state.selectedSignatureId;
+      if (placementsIntact && selectionIntact) return state;
       return {
         placements,
+        selectedSignatureId,
         selectedPlacementId:
           state.selectedPlacementId !== null &&
           placements.some(
@@ -114,5 +127,5 @@ export const useSigningStore = create<SigningState>()((set) => ({
     }),
 
   clearPlacements: () =>
-    set({ placements: [], selectedPlacementId: null }),
+    set({ placements: [], selectedPlacementId: null, selectedSignatureId: null }),
 }));

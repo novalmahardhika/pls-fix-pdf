@@ -25,6 +25,7 @@ const toolIds = [
   "convert",
   "watermark",
   "page-numbers",
+  "edit",
   "fill-sign",
   "background",
 ] as const satisfies readonly ToolId[];

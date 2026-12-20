@@ -3,6 +3,7 @@
 import { BackgroundPanel } from "@/components/tools/background-panel";
 import { CompressPanel } from "@/components/tools/compress-panel";
 import { ConvertPanel } from "@/components/tools/convert-panel";
+import { EditPanel } from "@/components/tools/edit-panel";
 import { FillSignPanel } from "@/components/tools/fill-sign-panel";
 import { MergePanel } from "@/components/tools/merge-panel";
 import { OrganizePanel } from "@/components/tools/organize-panel";
@@ -29,6 +30,8 @@ export function ToolPanel({ close }: { close?: () => void }) {
       return <WatermarkPanel close={close} />;
     case "page-numbers":
       return <PageNumbersPanel close={close} />;
+    case "edit":
+      return <EditPanel close={close} />;
     case "fill-sign":
       return <FillSignPanel close={close} />;
     case "background":

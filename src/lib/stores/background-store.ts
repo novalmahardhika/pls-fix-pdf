@@ -16,7 +16,11 @@ import {
 import type { PixelBuffer } from "@/lib/pixels";
 
 export type BackgroundBrushMode = "select" | "deselect";
-export type BackgroundSelectionTool = "brush" | "lasso";
+export type BackgroundSelectionTool = "brush" | "lasso" | "magnetic";
+
+function isPolygonTool(tool: BackgroundSelectionTool): boolean {
+  return tool === "lasso" || tool === "magnetic";
+}
 
 export interface BackgroundSource {
   file: File;
@@ -40,6 +44,10 @@ function createInitialState() {
     lassoRoundCorners: false,
     /** Corner radius as a percentage of the image's longer side. */
     lassoCornerRadius: 12,
+    /** Magnetic lasso search radius as a percentage of the image's longer side. */
+    magneticRadius: 6,
+    /** Magnetic lasso edge sensitivity, 0..100; higher snaps to weaker edges. */
+    magneticSensitivity: 40,
     /** Selected brush strokes and closed polygons waiting to be applied. */
     pendingSelections: [] as BackgroundSelection[],
     /** Points of a polygon lasso currently being placed. */
@@ -77,6 +85,8 @@ interface BackgroundActions {
   setBrushSize: (size: number) => void;
   setLassoRoundCorners: (rounded: boolean) => void;
   setLassoCornerRadius: (size: number) => void;
+  setMagneticRadius: (radius: number) => void;
+  setMagneticSensitivity: (sensitivity: number) => void;
   beginStroke: (point: BackgroundStrokePoint) => boolean;
   extendStroke: (point: BackgroundStrokePoint) => void;
   addPolygonPoint: (point: BackgroundStrokePoint) => boolean;
@@ -153,6 +163,8 @@ export const useBackgroundStore = create<BackgroundState>()((set, get) => ({
   setBrushSize: (brushSize) => set({ brushSize }),
   setLassoRoundCorners: (lassoRoundCorners) => set({ lassoRoundCorners }),
   setLassoCornerRadius: (lassoCornerRadius) => set({ lassoCornerRadius }),
+  setMagneticRadius: (magneticRadius) => set({ magneticRadius }),
+  setMagneticSensitivity: (magneticSensitivity) => set({ magneticSensitivity }),
 
   beginStroke: (point) => {
     const { selectionTool, brushMode, brushSize, pendingSelections } = get();
@@ -192,7 +204,7 @@ export const useBackgroundStore = create<BackgroundState>()((set, get) => ({
 
   addPolygonPoint: (point) => {
     const { selectionTool, draftPolygon } = get();
-    if (selectionTool !== "lasso") return false;
+    if (!isPolygonTool(selectionTool)) return false;
     const last = draftPolygon.at(-1);
     if (last && Math.hypot(point.x - last.x, point.y - last.y) < 0.001) {
       return false;
@@ -210,7 +222,7 @@ export const useBackgroundStore = create<BackgroundState>()((set, get) => ({
       lassoRoundCorners,
       lassoCornerRadius,
     } = get();
-    if (selectionTool !== "lasso" || draftPolygon.length < 3) return false;
+    if (!isPolygonTool(selectionTool) || draftPolygon.length < 3) return false;
     if (
       brushMode === "deselect" &&
       !pendingSelections.some((selection) => selection.mode === "add")

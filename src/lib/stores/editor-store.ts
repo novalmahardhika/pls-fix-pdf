@@ -10,6 +10,8 @@ interface SelectOptions {
   range?: boolean;
 }
 
+export type FillSignTab = "form" | "sign";
+
 interface EditorState {
   activeTool: ToolId;
   selectedPageIds: string[];
@@ -17,7 +19,10 @@ interface EditorState {
   zoom: number;
   viewMode: "grid" | "single";
   inspectorOpen: boolean;
+  /** Active tab of the Fill & sign panel; the Sign tab drives the main stage. */
+  fillSignTab: FillSignTab;
   setTool: (tool: ToolId) => void;
+  setFillSignTab: (tab: FillSignTab) => void;
   selectPage: (pageId: string, options?: SelectOptions) => void;
   setSelection: (pageIds: string[]) => void;
   clearSelection: () => void;
@@ -38,8 +43,16 @@ export const useEditorStore = create<EditorState>()((set) => ({
   zoom: 1,
   viewMode: "grid",
   inspectorOpen: false,
+  fillSignTab: "form",
 
-  setTool: (activeTool) => set({ activeTool }),
+  setTool: (activeTool) =>
+    set((state) => {
+      if (state.activeTool === activeTool) return state;
+      // Leaving Fill & sign resets its panel tab, like an unmount would.
+      return { activeTool, fillSignTab: "form" };
+    }),
+
+  setFillSignTab: (fillSignTab) => set({ fillSignTab }),
 
   selectPage: (pageId, options = {}) => {
     useDocumentsStore.getState().setActivePage(pageId);

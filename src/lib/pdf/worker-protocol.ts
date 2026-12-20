@@ -1,3 +1,4 @@
+import type { EditStyle } from "../edit/pdf-edit";
 import type { DocxBlock } from "../office/types";
 import type { PageAnchor } from "./anchors";
 
@@ -105,6 +106,20 @@ export interface SignaturePlacement {
   opacity: number;
 }
 
+export interface PageTextEdit {
+  /** Index in the assembled workspace page list. */
+  pageIndex: number;
+  kind: "replace" | "add";
+  text: string;
+  /** PDF user-space point: replacement baseline or new-text baseline start. */
+  x: number;
+  y: number;
+  /** Original line box for replacements; 0 for added text. */
+  width: number;
+  height: number;
+  style: EditStyle;
+}
+
 export type FormValue = string | boolean | string[];
 
 export type PdfJob =
@@ -169,6 +184,14 @@ export type PdfJob =
       kind: "docx-to-pdf";
       blocks: DocxBlock[];
       options: DocxToPdfOptions;
+    }
+  | {
+      id: string;
+      kind: "edit-text";
+      sources: SourcePayload[];
+      pages: PageSpec[];
+      edits: PageTextEdit[];
+      options: ExportOptions;
     }
   | {
       id: string;

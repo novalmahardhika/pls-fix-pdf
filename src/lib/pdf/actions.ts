@@ -2,6 +2,10 @@
 
 import { toast } from "sonner";
 
+import {
+  normalizeEditText,
+  unsupportedCharacters,
+} from "@/lib/edit/pdf-edit";
 import { formatBytes, formatSizeChange, pluralize, sanitizeFileName } from "@/lib/format";
 import { downloadBlob, downloadBytes, downloadZip } from "@/lib/download";
 import { compressImageFile, normalizeImageFile } from "@/lib/images";
@@ -30,6 +34,7 @@ import type {
   FormValue as WorkerFormValue,
   ImagePayload,
   PageSpec,
+  PageTextEdit,
   PdfJob,
   PdfOutputPayload,
   PdfResult,
@@ -41,6 +46,7 @@ import { AppError, isCancelled, toAppError } from "@/lib/errors";
 import { createId } from "@/lib/id";
 import { useActivityStore } from "@/lib/stores/activity-store";
 import { useDocumentsStore } from "@/lib/stores/documents-store";
+import type { PdfTextEdit } from "@/lib/stores/edit-store";
 import { useIntakeStore } from "@/lib/stores/intake-store";
 import { useProcessingStore } from "@/lib/stores/processing-store";
 import type { SignatureAsset } from "@/lib/pdf/types";
@@ -103,6 +109,8 @@ function jobTotal(job: PdfJob): number {
       return job.blocks.length;
     case "fill-form":
       return job.pages.length;
+    case "edit-text":
+      return job.edits.length;
     default:
       return job.pages.length;
   }
@@ -995,6 +1003,84 @@ export async function signPdf(options: {
       baseName,
       tool: "fill-sign",
       action: "Signed PDF",
+    });
+  } catch (error) {
+    reportError(error);
+  }
+}
+
+export async function editPdf(options: {
+  edits: PdfTextEdit[];
+  baseName?: string;
+}): Promise<void> {
+  try {
+    const { sources, pages } = requireWorkspace();
+    if (options.edits.length === 0) {
+      throw new AppError("empty", "Change or add text first.");
+    }
+    const baseName = sanitizeFileName(
+      options.baseName ?? defaultBaseName(sources),
+    );
+    const pageIndex = new Map(pages.map((page, index) => [page.id, index]));
+    const edits: PageTextEdit[] = [];
+
+    for (const edit of options.edits) {
+      const index = pageIndex.get(edit.pageId);
+      if (index === undefined) continue;
+      const text = normalizeEditText(edit.text);
+      if (edit.kind === "add" && !text) {
+        throw new AppError("empty", "Added text cannot be empty.");
+      }
+      const unsupported = unsupportedCharacters(text);
+      if (unsupported.length > 0) {
+        throw new AppError(
+          "unsupported-font",
+          `Standard PDF fonts can't render: ${unsupported.join(" ")}`,
+        );
+      }
+      if (edit.kind === "replace") {
+        edits.push({
+          pageIndex: index,
+          kind: "replace",
+          text,
+          x: edit.rect.x,
+          y: edit.rect.y,
+          width: edit.rect.width,
+          height: edit.rect.height,
+          style: edit.style,
+        });
+      } else {
+        edits.push({
+          pageIndex: index,
+          kind: "add",
+          text,
+          x: edit.x,
+          y: edit.y,
+          width: 0,
+          height: 0,
+          style: edit.style,
+        });
+      }
+    }
+
+    if (edits.length === 0) {
+      throw new AppError("no-pages", "The edited pages were removed.");
+    }
+
+    const job: PdfJob = {
+      id: createId(),
+      kind: "edit-text",
+      sources: sources.map(toSourcePayload),
+      pages: pages.map(toPageSpec),
+      edits,
+      options: { baseName },
+    };
+
+    const result = await execute(job, "Applying text edits");
+    deliver(result.outputs, {
+      baseName,
+      tool: "edit",
+      action: "Edited PDF",
     });
   } catch (error) {
     reportError(error);

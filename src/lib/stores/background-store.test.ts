@@ -185,6 +185,36 @@ describe("useBackgroundStore manual selection", () => {
     expect(store().edits).toHaveLength(0);
   });
 
+  it("stages magnetic lasso points with the snap settings", () => {
+    const store = () => useBackgroundStore.getState();
+    expect(store().magneticRadius).toBe(6);
+    expect(store().magneticSensitivity).toBe(40);
+
+    store().setMagneticRadius(10);
+    store().setMagneticSensitivity(75);
+    expect(store().magneticRadius).toBe(10);
+    expect(store().magneticSensitivity).toBe(75);
+
+    store().setSelectionTool("magnetic");
+    expect(store().addPolygonPoint({ x: 0.2, y: 0.2 })).toBe(true);
+    expect(store().addPolygonPoint({ x: 0.5, y: 0.2 })).toBe(true);
+    expect(store().addPolygonPoint({ x: 0.5, y: 0.5 })).toBe(true);
+    expect(store().closePolygon()).toBe(true);
+    expect(store().draftPolygon).toHaveLength(0);
+    expect(store().pendingSelections[0]).toMatchObject({
+      kind: "polygon",
+      mode: "add",
+      cornerRadius: 0,
+    });
+
+    store().applySelection("remove");
+    expect(store().edits).toHaveLength(1);
+    expect(store().edits[0]?.selections[0]).toMatchObject({
+      kind: "polygon",
+      mode: "add",
+    });
+  });
+
   it("cancels an unfinished polygon when switching tools or modes", () => {
     const store = () => useBackgroundStore.getState();
     store().setSelectionTool("lasso");
@@ -194,7 +224,14 @@ describe("useBackgroundStore manual selection", () => {
     store().addPolygonPoint({ x: 0.3, y: 0.3 });
     expect(store().draftPolygon).toHaveLength(0);
 
-    store().setSelectionTool("lasso");
+    store().setSelectionTool("magnetic");
+    store().addPolygonPoint({ x: 0.2, y: 0.2 });
+    store().setSelectionTool("brush");
+    expect(store().draftPolygon).toHaveLength(0);
+    store().addPolygonPoint({ x: 0.3, y: 0.3 });
+    expect(store().draftPolygon).toHaveLength(0);
+
+    store().setSelectionTool("magnetic");
     store().addPolygonPoint({ x: 0.2, y: 0.2 });
     store().setBrushMode("deselect");
     expect(store().draftPolygon).toHaveLength(0);

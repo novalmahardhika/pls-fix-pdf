@@ -8,6 +8,7 @@ export type ToolId =
   | "convert"
   | "watermark"
   | "page-numbers"
+  | "edit"
   | "fill-sign"
   | "background";
 

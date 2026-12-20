@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   CheckIcon,
   CrosshairIcon,
@@ -32,7 +32,8 @@ import { BaseNameField, PageCountHint } from "./shared";
 import { SignatureDialog } from "./signature-dialog";
 import { SignatureStage } from "./signature-stage";
 import { useBaseName } from "@/hooks/use-base-name";
-import { usePageSize } from "@/hooks/use-page-size";
+import { useMediaQuery } from "@/hooks/use-media-query";
+import { useSigningPage } from "@/hooks/use-signing-page";
 import { toAppError } from "@/lib/errors";
 import { pluralize } from "@/lib/format";
 import { fillFormPdf, signPdf } from "@/lib/pdf/actions";
@@ -42,19 +43,12 @@ import {
   SIGNATURE_MIN_WIDTH_RATIO,
   clampSignatureCenter,
 } from "@/lib/pdf/signature-placement";
-import type {
-  FormField,
-  FormValue,
-  SignatureAsset,
-} from "@/lib/pdf/types";
+import type { FormField, FormValue } from "@/lib/pdf/types";
 import { useDocumentsStore } from "@/lib/stores/documents-store";
+import { useEditorStore } from "@/lib/stores/editor-store";
 import { usePreferencesStore } from "@/lib/stores/preferences-store";
 import { useProcessingStore } from "@/lib/stores/processing-store";
 import { useSignaturesStore } from "@/lib/stores/signatures-store";
-import { useSigningStore } from "@/lib/stores/signing-store";
-
-const DEFAULT_SIGNATURE_WIDTH_RATIO = 0.28;
-const DEFAULT_SIGNATURE_OPACITY = 1;
 
 function initialValue(field: FormField): FormValue {
   if (field.kind === "checkbox") return field.value === "true";
@@ -349,102 +343,37 @@ function FormTab({ close }: { close?: () => void }) {
 }
 
 function SignatureTab({ close }: { close?: () => void }) {
-  const pages = useDocumentsStore((state) => state.pages);
-  const sources = useDocumentsStore((state) => state.sources);
-  const activePageId = useDocumentsStore((state) => state.activePageId);
-  const signatures = useSignaturesStore((state) => state.signatures);
+  const {
+    pages,
+    sourceById,
+    currentPage,
+    pageIndex,
+    pageSize,
+    signatures,
+    selectedSignature,
+    selectedPlacementId,
+    pagePlacements,
+    selectedPlacement,
+    selectedPlacementSignature,
+    requests,
+    placeSignature,
+    goToPage,
+    selectSignature,
+    selectPlacement,
+    updatePlacement,
+    removePlacement,
+  } = useSigningPage();
   const removeSignature = useSignaturesStore((state) => state.removeSignature);
-  const placements = useSigningStore((state) => state.placements);
-  const selectedPlacementId = useSigningStore(
-    (state) => state.selectedPlacementId,
-  );
-  const addPlacement = useSigningStore((state) => state.addPlacement);
-  const updatePlacement = useSigningStore((state) => state.updatePlacement);
-  const removePlacement = useSigningStore((state) => state.removePlacement);
-  const selectPlacement = useSigningStore((state) => state.selectPlacement);
   const processing = useProcessingStore((state) => state.active);
-  const [selectedId, setSelectedId] = useState<string>("");
-  const [pageId, setPageId] = useState<string>(activePageId ?? "");
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
+  const inspectorOpen = useEditorStore((state) => state.inspectorOpen);
   const [baseName, setBaseName] = useBaseName();
 
-  const activeSignatureId = signatures.some(
-    (signature) => signature.id === selectedId,
-  )
-    ? selectedId
-    : (signatures[0]?.id ?? "");
-  const selected = signatures.find(
-    (signature) => signature.id === activeSignatureId,
-  );
-  const currentPageId = pages.some((page) => page.id === pageId)
-    ? pageId
-    : pages.some((page) => page.id === activePageId) && activePageId !== null
-      ? activePageId
-      : (pages[0]?.id ?? "");
-  const pageIndex = pages.findIndex((page) => page.id === currentPageId);
-  const currentPage = pages.find((page) => page.id === currentPageId);
-  const pageSize = usePageSize(currentPage);
-  const sourceById = useMemo(
-    () => new Map(sources.map((source) => [source.id, source.name])),
-    [sources],
-  );
-  const pagePlacements = useMemo(
-    () => placements.filter((placement) => placement.pageId === currentPageId),
-    [placements, currentPageId],
-  );
-  const selectedPlacement =
-    pagePlacements.find((placement) => placement.id === selectedPlacementId) ??
-    null;
-  const selectedPlacementSignature =
-    signatures.find(
-      (signature) => signature.id === selectedPlacement?.signatureId,
-    ) ?? null;
-
-  const requests = useMemo(
-    () =>
-      placements.flatMap((placement) => {
-        const signature = signatures.find(
-          (item) => item.id === placement.signatureId,
-        );
-        if (!signature) return [];
-        return [
-          {
-            pageId: placement.pageId,
-            signature,
-            xRatio: placement.xRatio,
-            yRatio: placement.yRatio,
-            widthRatio: placement.widthRatio,
-            opacity: placement.opacity,
-          },
-        ];
-      }),
-    [placements, signatures],
-  );
-
-  const placeSignature = (
-    signature: SignatureAsset,
-    center?: { xRatio: number; yRatio: number },
-  ) => {
-    if (!currentPage) return;
-    const rawX = center?.xRatio ?? 0.5;
-    const rawY = center?.yRatio ?? 0.5;
-    const clamped = pageSize
-      ? clampSignatureCenter({
-          xRatio: rawX,
-          yRatio: rawY,
-          widthRatio: DEFAULT_SIGNATURE_WIDTH_RATIO,
-          page: pageSize,
-          image: { width: signature.width, height: signature.height },
-        })
-      : { xRatio: rawX, yRatio: rawY };
-    addPlacement({
-      pageId: currentPage.id,
-      signatureId: signature.id,
-      xRatio: clamped.xRatio,
-      yRatio: clamped.yRatio,
-      widthRatio: DEFAULT_SIGNATURE_WIDTH_RATIO,
-      opacity: DEFAULT_SIGNATURE_OPACITY,
-    });
-  };
+  // The main workspace stage owns the large preview on desktop; the panel
+  // only mirrors it while the mobile sheet is open.
+  const showCompactStage = !isDesktop && inspectorOpen;
+  const activeSignatureId = selectedSignature?.id ?? "";
+  const selected = selectedSignature;
 
   const updateSelectedWidth = (widthRatio: number) => {
     if (!selectedPlacement) return;
@@ -508,7 +437,7 @@ function SignatureTab({ close }: { close?: () => void }) {
             </p>
             <SignatureDialog
               onCreated={(signature) => {
-                setSelectedId(signature.id);
+                selectSignature(signature.id);
                 placeSignature(signature);
               }}
             />
@@ -522,7 +451,7 @@ function SignatureTab({ close }: { close?: () => void }) {
                   <div key={signature.id} className="relative">
                     <button
                       type="button"
-                      onClick={() => setSelectedId(signature.id)}
+                      onClick={() => selectSignature(signature.id)}
                       aria-pressed={active}
                       className={`block w-full overflow-hidden rounded-lg border bg-white p-1.5 transition-all ${
                         active
@@ -556,7 +485,7 @@ function SignatureTab({ close }: { close?: () => void }) {
             </div>
             <SignatureDialog
               onCreated={(signature) => {
-                setSelectedId(signature.id);
+                selectSignature(signature.id);
                 placeSignature(signature);
               }}
             />
@@ -570,14 +499,8 @@ function SignatureTab({ close }: { close?: () => void }) {
       >
         <SelectField
           label="Page"
-          value={currentPageId}
-          onChange={(nextPageId) => {
-            setPageId(nextPageId);
-            const first = placements.find(
-              (placement) => placement.pageId === nextPageId,
-            );
-            selectPlacement(first?.id ?? null);
-          }}
+          value={currentPage?.id ?? ""}
+          onChange={goToPage}
           hint={pageIndex >= 0 ? `page ${pageIndex + 1}` : undefined}
         >
           {pages.map((page, index) => (
@@ -604,7 +527,7 @@ function SignatureTab({ close }: { close?: () => void }) {
           </Button>
         </div>
 
-        {currentPage ? (
+        {currentPage && showCompactStage ? (
           <SignatureStage
             page={currentPage}
             pageNumber={pageIndex + 1}
@@ -706,10 +629,14 @@ function SignatureTab({ close }: { close?: () => void }) {
 }
 
 export function FillSignPanel({ close }: { close?: () => void }) {
-  const [tab, setTab] = useState("form");
+  const tab = useEditorStore((state) => state.fillSignTab);
+  const setTab = useEditorStore((state) => state.setFillSignTab);
 
   return (
-    <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
+    <Tabs
+      value={tab}
+      onValueChange={(value) => setTab(value === "sign" ? "sign" : "form")}
+    >
       <TabsList className="w-full">
         <TabsTrigger value="form">
           <FormInputIcon aria-hidden="true" />

@@ -4,6 +4,7 @@ import { create } from "zustand";
 
 import { createId } from "@/lib/id";
 import type { SourceDocument, WorkspacePage } from "@/lib/pdf/types";
+import { useEditStore } from "@/lib/stores/edit-store";
 import { useSigningStore } from "@/lib/stores/signing-store";
 
 const HISTORY_LIMIT = 50;
@@ -89,10 +90,14 @@ export const useDocumentsStore = create<DocumentsState>()((set, get) => ({
     useSigningStore
       .getState()
       .keepPlacementsForPages(get().pages.map((page) => page.id));
+    useEditStore
+      .getState()
+      .keepEditsForPages(get().pages.map((page) => page.id));
   },
 
   clearWorkspace: () => {
     useSigningStore.getState().clearPlacements();
+    useEditStore.getState().clearEdits();
     set({
       sources: [],
       pages: [],
@@ -148,6 +153,9 @@ export const useDocumentsStore = create<DocumentsState>()((set, get) => ({
     useSigningStore
       .getState()
       .keepPlacementsForPages(get().pages.map((page) => page.id));
+    useEditStore
+      .getState()
+      .keepEditsForPages(get().pages.map((page) => page.id));
   },
 
   duplicatePages: (pageIds) =>
@@ -178,6 +186,9 @@ export const useDocumentsStore = create<DocumentsState>()((set, get) => ({
     useSigningStore
       .getState()
       .keepPlacementsForPages(get().pages.map((page) => page.id));
+    useEditStore
+      .getState()
+      .keepEditsForPages(get().pages.map((page) => page.id));
   },
 
   redo: () => {
@@ -194,6 +205,9 @@ export const useDocumentsStore = create<DocumentsState>()((set, get) => ({
     useSigningStore
       .getState()
       .keepPlacementsForPages(get().pages.map((page) => page.id));
+    useEditStore
+      .getState()
+      .keepEditsForPages(get().pages.map((page) => page.id));
   },
 }));
 

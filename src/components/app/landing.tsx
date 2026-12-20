@@ -33,6 +33,7 @@ const TOOL_ACCENTS: Record<ToolId, string> = {
   convert: "bg-cyan-500/10 text-cyan-600 dark:text-cyan-400",
   watermark: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
   "page-numbers": "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400",
+  edit: "bg-teal-500/10 text-teal-600 dark:text-teal-400",
   "fill-sign": "bg-orange-500/10 text-orange-600 dark:text-orange-400",
   background: "bg-pink-500/10 text-pink-600 dark:text-pink-400",
 };

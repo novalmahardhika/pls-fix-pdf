@@ -86,6 +86,7 @@ Job kinds:
 | `watermark` | Text or image stamps, optional tiling, target page list |
 | `page-numbers` | Formatted numbers with anchor, start, skip-first |
 | `sign` | Stamp signature images at normalized page positions |
+| `edit-text` | Cover and replace existing text lines, or draw added text, in unrotated PDF points |
 | `fill-form` | Fill AcroForm fields and optionally flatten |
 
 ## Actions layer
@@ -102,7 +103,7 @@ Job kinds:
   silently.
 
 Exports: `exportPdf`, `splitPdf`, `optimizePdf`, `imagesToPdf`,
-`convertPdfToImages`, `watermarkPdf`, `pageNumbersPdf`, `signPdf`,
+`convertPdfToImages`, `watermarkPdf`, `pageNumbersPdf`, `editPdf`, `signPdf`,
 `fillFormPdf`.
 
 ## Placement math
@@ -127,6 +128,25 @@ Exports: `exportPdf`, `splitPdf`, `optimizePdf`, `imagesToPdf`,
   selectability.
 
 Both modes report the final size and record activity.
+
+## Edit text rules
+
+- `getEditableTextLines` reads `page.getTextContent()` in unrotated PDF user
+  space and groups horizontal runs into baseline lines. Rotated/vertical runs
+  and zero-width items are skipped.
+- Pending edits live in `useEditStore` for the session only. Replacements store
+  the original line rect and text; additions store the clicked baseline point.
+  Edits are cleared when their page or workspace is removed.
+- The Edit stage maps PDF rects to displayed space with the pdf.js viewport
+  transform and inverts it to place new text, so rotated pages and mixed page
+  sizes stay aligned. `edit-text` draws on the assembled page without rotating
+  content, so the page rotation is preserved.
+- Replacements paint a padded cover rectangle behind the original line (cover
+  color defaults to the sampled page background) and draw the new text on top
+  with pdf-lib `StandardFonts`. Clearing the text deletes it by drawing only
+  the cover; the original glyphs remain in the content stream underneath.
+- Standard fonts use WinAnsi encoding; unsupported characters are flagged in the
+  panel and rejected by `editPdf` with an `AppError`.
 
 ## Fill & sign rules
 
