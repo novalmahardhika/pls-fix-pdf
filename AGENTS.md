@@ -135,6 +135,7 @@ e2e/                          Playwright spec + generated fixtures
 | Image intake queue | `useIntakeStore` | No |
 | Signatures (session) | `useSignaturesStore` | No |
 | Pending text edits (session) | `useEditStore` | No |
+| Scan pages (photos, crop, rotation, filter) | `useScanStore` | No |
 | Job progress | `useProcessingStore` | No |
 | DPI, quality, page size, margin, flatten, colors | `usePreferencesStore` | Yes |
 | Export history (max 20) | `useActivityStore` | Yes |

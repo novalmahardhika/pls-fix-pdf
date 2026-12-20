@@ -42,6 +42,7 @@ import { useDocumentsStore } from "@/lib/stores/documents-store";
 import { useEditorStore } from "@/lib/stores/editor-store";
 import { useIntakeStore } from "@/lib/stores/intake-store";
 import { useProcessingStore } from "@/lib/stores/processing-store";
+import { useScanStore } from "@/lib/stores/scan-store";
 
 function IconAction({
   label,
@@ -85,6 +86,7 @@ export function TopBar() {
   const setInspectorOpen = useEditorStore((state) => state.setInspectorOpen);
   const imageFiles = useIntakeStore((state) => state.files);
   const wordFiles = useIntakeStore((state) => state.wordFiles);
+  const scanPages = useScanStore((state) => state.pages.length);
   const { addFiles } = useFileIntake();
 
   const first = sources[0];
@@ -93,7 +95,7 @@ export function TopBar() {
     first?.name ??
     wordFiles[0]?.name ??
     imageFiles[0]?.name ??
-    "Untitled workspace";
+    (scanPages > 0 ? "Scan session" : "Untitled workspace");
   const subtitle =
     sources.length > 0
       ? `${extra > 0 ? `+${extra} more · ` : ""}${pluralize(pages.length, "page")}`
@@ -101,7 +103,9 @@ export function TopBar() {
         ? `Word queue · ${pluralize(wordFiles.length, "file")}`
         : imageFiles.length > 0
           ? `Image queue · ${pluralize(imageFiles.length, "image")}`
-          : pluralize(pages.length, "page");
+          : scanPages > 0
+            ? `${pluralize(scanPages, "scanned page")}`
+            : pluralize(pages.length, "page");
 
   const closeWorkspace = () => {
     destroyAllPdfDocuments();
@@ -109,6 +113,7 @@ export function TopBar() {
     useIntakeStore.getState().takeFiles();
     useIntakeStore.getState().takeWordFiles();
     useBackgroundStore.getState().reset();
+    useScanStore.getState().closeSession();
     useEditorStore.getState().setTool("organize");
     useEditorStore.getState().clearSelection();
     toast.info("Workspace closed", {

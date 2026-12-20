@@ -8,6 +8,7 @@ import {
   Minimize2,
   Palette,
   PenLine,
+  ScanLine,
   Scissors,
   Stamp,
   type LucideIcon,
@@ -103,6 +104,14 @@ export const TOOLS: readonly ToolMeta[] = [
     description:
       "Remove an image background and replace it with transparency, a solid color, or another image.",
     icon: Palette,
+  },
+  {
+    id: "scan",
+    name: "Scan",
+    tagline: "Photos to PDF",
+    description:
+      "Capture document photos with your camera or add images, clean up each page, and export one tidy PDF.",
+    icon: ScanLine,
   },
 ] as const;
 

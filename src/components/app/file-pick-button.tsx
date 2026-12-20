@@ -8,6 +8,8 @@ interface FilePickButtonProps extends ComponentProps<typeof Button> {
   accept: string;
   multiple?: boolean;
   onFiles: (files: File[]) => void;
+  /** Accessible name for the hidden file input. */
+  inputLabel?: string;
   children: ReactNode;
 }
 
@@ -15,6 +17,7 @@ export function FilePickButton({
   accept,
   multiple = false,
   onFiles,
+  inputLabel,
   children,
   ...props
 }: FilePickButtonProps) {
@@ -30,6 +33,7 @@ export function FilePickButton({
         type="file"
         accept={accept}
         multiple={multiple}
+        aria-label={inputLabel}
         className="sr-only"
         tabIndex={-1}
         onChange={(event) => {

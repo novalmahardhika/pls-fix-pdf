@@ -1525,6 +1525,50 @@ test.describe("landing and workspace", () => {
   });
 });
 
+test.describe("scan", () => {
+  test("scans photos into a PDF with cleanup filters", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: /^Scan/ }).first().click();
+    await expect(
+      page.getByRole("heading", { name: "Scan documents to PDF" }),
+    ).toBeVisible();
+
+    await page
+      .getByLabel("Add scan photos")
+      .first()
+      .setInputFiles([fixture("image-a.png"), fixture("image-b.jpg")]);
+    await expect(page.getByText("2 pages").first()).toBeVisible();
+    await expect(page.getByText("Page 2 of 2")).toBeVisible();
+
+    await page.getByRole("button", { name: "Grayscale" }).click();
+    await page.getByRole("button", { name: "Rotate right" }).click();
+    await page.getByRole("button", { name: "Rotate left" }).click();
+
+    const { document } = await readDownloadedPdf(
+      page,
+      "Create PDF from 2 pages",
+    );
+    expect(document.getPageCount()).toBe(2);
+  });
+
+  test("captures a camera photo into a scanned PDF", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: /^Scan/ }).first().click();
+    await page.getByRole("button", { name: "Start camera" }).click();
+
+    await expect(page.getByLabel("Camera preview")).toBeVisible();
+    await page.getByRole("button", { name: "Capture photo" }).click();
+    await expect(page.getByText("1 page in this scan.")).toBeVisible();
+    await page.getByRole("button", { name: "Done" }).click();
+
+    const { document } = await readDownloadedPdf(
+      page,
+      "Create PDF from 1 page",
+    );
+    expect(document.getPageCount()).toBe(1);
+  });
+});
+
 test.describe("mobile layout", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 

@@ -104,7 +104,7 @@ Job kinds:
 
 Exports: `exportPdf`, `splitPdf`, `optimizePdf`, `imagesToPdf`,
 `convertPdfToImages`, `watermarkPdf`, `pageNumbersPdf`, `editPdf`, `signPdf`,
-`fillFormPdf`.
+`fillFormPdf`, `scanToPdf`.
 
 ## Placement math
 
@@ -147,6 +147,24 @@ Both modes report the final size and record activity.
   the cover; the original glyphs remain in the content stream underneath.
 - Standard fonts use WinAnsi encoding; unsupported characters are flagged in the
   panel and rejected by `editPdf` with an `AppError`.
+
+## Scan rules
+
+- Photos live in `useScanStore` for the session only: the original `File`,
+  natural size, rotation, a normalized crop in the rotated image's space, and
+  a cleanup filter. Nothing is persisted, and `closeSession()` discards
+  everything.
+- Crops are transformed with the page when it rotates
+  (`rotateCrop`), so the visible region stays the same.
+- Previews and exports share `renderScanPageToCanvas`: decode with
+  `createImageBitmap`, draw rotated, crop, then apply the pixel filter
+  (`original`, `enhance`, `grayscale`, `document`). The stage preview renders
+  the uncropped image and overlays the crop box; thumbnails render the crop.
+- `scanToPdf` re-encodes each page as JPEG (longest side capped at
+  `MAX_SCAN_SIDE`) and reuses the `images-to-pdf` worker job, so no scan bytes
+  leave memory and no new worker job kind is needed.
+- Camera capture uses `getUserMedia` in a dialog; tracks are stopped when the
+  dialog closes or the captured stream is replaced.
 
 ## Fill & sign rules
 

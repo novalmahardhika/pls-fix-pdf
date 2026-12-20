@@ -2,7 +2,7 @@ const configuredMaxMb = Number(process.env.NEXT_PUBLIC_MAX_PDF_MB ?? 100);
 
 export const APP_NAME = "Pls Fix PDF";
 export const APP_DESCRIPTION =
-  "Merge, organize, compress, convert, watermark, and fill PDFs without uploading them.";
+  "Merge, organize, compress, convert, scan, watermark, and fill PDFs without uploading them.";
 
 export const MAX_PDF_MB =
   Number.isFinite(configuredMaxMb) && configuredMaxMb > 0 ? configuredMaxMb : 100;

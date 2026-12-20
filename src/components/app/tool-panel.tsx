@@ -8,6 +8,7 @@ import { FillSignPanel } from "@/components/tools/fill-sign-panel";
 import { MergePanel } from "@/components/tools/merge-panel";
 import { OrganizePanel } from "@/components/tools/organize-panel";
 import { PageNumbersPanel } from "@/components/tools/page-numbers-panel";
+import { ScanPanel } from "@/components/tools/scan-panel";
 import { SplitPanel } from "@/components/tools/split-panel";
 import { WatermarkPanel } from "@/components/tools/watermark-panel";
 import { useEditorStore } from "@/lib/stores/editor-store";
@@ -36,6 +37,8 @@ export function ToolPanel({ close }: { close?: () => void }) {
       return <FillSignPanel close={close} />;
     case "background":
       return <BackgroundPanel close={close} />;
+    case "scan":
+      return <ScanPanel close={close} />;
     default:
       return null;
   }
