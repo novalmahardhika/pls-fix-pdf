@@ -101,7 +101,7 @@ src/components/
   app/                        shell: TopBar, ToolRail, PageGrid, Inspector,
                               Dropzone, ActivitySheet, PrivacyDialog, Landing
   tools/                      one panel per tool (organize, merge, split,
-                              compress, convert, watermark, page numbers,
+                              compress, convert, watermark, page numbers, edit,
                               fill & sign) + signature pad/dialog
   ui/                         shadcn Base UI primitives
   brand/                      logo
@@ -134,6 +134,7 @@ e2e/                          Playwright spec + generated fixtures
 | Active tool, selection, zoom, view mode | `useEditorStore` | No |
 | Image intake queue | `useIntakeStore` | No |
 | Signatures (session) | `useSignaturesStore` | No |
+| Pending text edits (session) | `useEditStore` | No |
 | Job progress | `useProcessingStore` | No |
 | DPI, quality, page size, margin, flatten, colors | `usePreferencesStore` | Yes |
 | Export history (max 20) | `useActivityStore` | Yes |
@@ -181,5 +182,8 @@ mount.
 - Fill & sign edits one active source document at a time. Copying/reordering
   pages requires flattening the form first.
 - Signatures are drawn/typed in-session and never written to storage.
+- Edit replaces horizontal text lines with standard PDF fonts (Latin only) by
+  painting a cover behind the line and drawing new text on top; original glyphs
+  remain in the content stream underneath and rotated runs are skipped.
 - `out/` is generated; `tsconfig.json` excludes it along with `.next/`.
 - Toasts are bottom-center so they do not cover the inspector's primary action.

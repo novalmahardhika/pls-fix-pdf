@@ -5,7 +5,7 @@
 # Pls Fix PDF
 
 A local-first PDF toolkit. Merge, organize, split, compress, convert,
-watermark, number, fill, and sign PDFs — all inside your browser.
+watermark, number, edit, fill, and sign PDFs - all inside your browser.
 
 **Files never leave the tab.** There is no API, database, upload, analytics, or
 third-party script. PDF bytes stay in memory; only preferences and a capped
@@ -22,6 +22,7 @@ export history are written to `localStorage`.
 | Convert | PDF → JPG/PNG, images → PDF, PDF → Word (.docx), and Word (.docx) → PDF |
 | Watermark | Text or image stamps with opacity, angle, tiling, page ranges |
 | Page numbers | Custom formats, anchors, starts, skip-first, page ranges |
+| Edit | Replace or delete existing text lines and add new text directly on the page, with font family, size, style, color, and a background cover |
 | Fill & sign | Fill AcroForm fields, flatten, and place drawn/typed signatures on a large page stage |
 | Background | Automatically remove an image background by color tolerance, refine it with a brush, polygonal lasso, or edge-snapping magnetic lasso (with optional rounded corners), then replace it with transparency, a solid color, or another image |
 
@@ -101,6 +102,10 @@ pnpm preview
 - Password-protected PDFs are rejected; there is no decryption path.
 - Fill & sign works on one active source document. Reordering or copying pages
   requires flattening the form first.
+- Edit replaces horizontal text lines with standard PDF fonts (Latin characters
+  only). Replaced text is painted over with a cover color; the original
+  characters stay in the hidden text layer underneath. Rotated or vertical runs
+  are skipped, and images/vector graphics are not edited.
 - PDF → Word exports selectable text with simplified layout; scanned PDFs need
   OCR, which isn’t supported.
 - Word → PDF supports `.docx` text, headings, lists, and simple tables with

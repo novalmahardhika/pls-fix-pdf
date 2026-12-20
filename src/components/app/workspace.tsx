@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import { BackgroundStage } from "@/components/app/background-stage";
+import { EditStage } from "@/components/app/edit-stage";
 import { InspectorAside, InspectorSheet } from "@/components/app/inspector";
 import { PageGrid } from "@/components/app/page-grid";
 import { ProcessingOverlay } from "@/components/app/processing-overlay";
@@ -44,6 +45,8 @@ export function Workspace() {
         <ToolRail />
         {activeTool === "background" ? (
           <BackgroundStage />
+        ) : activeTool === "edit" ? (
+          <EditStage />
         ) : showSigningStage ? (
           <SigningStage />
         ) : (

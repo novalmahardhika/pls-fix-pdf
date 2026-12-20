@@ -110,6 +110,10 @@ function imageDrawTransforms(
   return draws;
 }
 
+function hexEncoded(text: string): string {
+  return Buffer.from(text, "latin1").toString("hex").toUpperCase();
+}
+
 function fixture(name: string): string {
   return path.join(FIXTURES, name);
 }
@@ -1433,6 +1437,92 @@ test.describe("landing and workspace", () => {
     expect(form.getDropdown("color").getSelected()).toEqual(["Green"]);
     expect(form.getCheckBox("agree").isChecked()).toBe(true);
   });
+
+  test("replaces existing text and adds new text in place", async ({
+    page,
+  }) => {
+    await upload(page, ["sample-3p.pdf"]);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+
+    const stage = page.getByRole("group", {
+      name: "Edit preview for page 1",
+    });
+    await expect(stage).toBeVisible();
+    await expect(page.getByText("Page 1 of 3")).toBeVisible();
+
+    const lineButton = page.getByRole("button", {
+      name: "Edit text on page: Sample page 1",
+    });
+    await expect(lineButton).toBeVisible();
+    await lineButton.click();
+
+    const textInput = page.getByLabel("Text", { exact: true });
+    await expect(textInput).toHaveValue("Sample page 1");
+    await textInput.fill("Edited invoice");
+    await page.getByLabel("Font", { exact: true }).selectOption("times");
+    await page.getByRole("button", { name: "Bold" }).click();
+    await page.getByRole("button", { name: "Apply text" }).click();
+
+    const preview = page.getByRole("button", {
+      name: "Edited text: Edited invoice",
+    });
+    await expect(preview).toBeVisible();
+    await expect(page.getByText("1 pending edit")).toBeVisible();
+
+    await page
+      .getByRole("button", { name: "Add text", exact: true })
+      .click();
+    await expect(
+      page.getByText(/Click a spot on the page to place the new text/),
+    ).toBeVisible();
+    const box = await stage.boundingBox();
+    if (!box) throw new Error("Missing edit stage box");
+    await page.mouse.click(
+      box.x + box.width * 0.25,
+      box.y + box.height * 0.55,
+    );
+    await expect(
+      page.getByRole("button", { name: "Place text" }),
+    ).toBeVisible();
+    await page.getByLabel("Text", { exact: true }).fill("Added note");
+    await page.getByRole("button", { name: "Place text" }).click();
+    await expect(
+      page.getByRole("button", { name: "Added text: Added note" }),
+    ).toBeVisible();
+    await expect(page.getByText("2 pending edits")).toBeVisible();
+
+    const { document } = await readDownloadedPdf(page, "Apply edits");
+    expect(document.getPageCount()).toBe(3);
+    const firstPage = pageContent(document, 0);
+    expect(firstPage).toContain(hexEncoded("Edited invoice"));
+    expect(firstPage).toContain(hexEncoded("Added note"));
+    expect(pageContent(document, 1)).not.toContain(hexEncoded("Added note"));
+  });
+
+  test("deletes text and keeps the page rotation", async ({ page }) => {
+    await upload(page, ["sample-3p.pdf"]);
+    await page.getByRole("button", { name: "Actions for page 1" }).click();
+    await page.getByRole("menuitem", { name: "Rotate right" }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+
+    const lineButton = page.getByRole("button", {
+      name: "Edit text on page: Sample page 1",
+    });
+    await expect(lineButton).toBeVisible();
+    await lineButton.click();
+    await page.getByLabel("Text", { exact: true }).fill("");
+    await page.getByRole("button", { name: "Delete text" }).click();
+    await expect(
+      page.getByRole("button", { name: "Deleted text: Sample page 1" }),
+    ).toBeVisible();
+
+    const { document } = await readDownloadedPdf(page, "Apply edits");
+    expect(document.getPages()[0]?.getRotation().angle).toBe(90);
+    const firstPage = pageContent(document, 0);
+    // Deleting text paints only the cover rectangle: a filled path, no new text.
+    expect(firstPage).toMatch(/^f$/m);
+    expect(firstPage).not.toContain(hexEncoded("Edited invoice"));
+  });
 });
 
 test.describe("mobile layout", () => {
@@ -1556,5 +1646,35 @@ test.describe("mobile layout", () => {
     await expect(
       page.getByText("Adjust the placement in the Fill & sign panel."),
     ).toHaveCount(0);
+  });
+
+  test("edits text in the mobile sheet", async ({ page }) => {
+    await upload(page, ["sample-3p.pdf"]);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(
+      page.getByText("Edit text in the Edit panel."),
+    ).toBeVisible();
+
+    await dialog
+      .getByRole("button", { name: "Sample page 1", exact: true })
+      .click();
+    await dialog.getByLabel("Text", { exact: true }).fill("Mobile edit");
+    await dialog.getByRole("button", { name: "Apply text" }).click();
+    await expect(dialog.getByText("1 pending edit")).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Edited text: Mobile edit" }),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Open tool settings" }).click();
+    const reopened = page.getByRole("dialog");
+    await expect(reopened).toBeVisible();
+    const { document } = await readDownloadedPdf(page, "Apply edits");
+    expect(pageContent(document, 0)).toContain(hexEncoded("Mobile edit"));
   });
 });

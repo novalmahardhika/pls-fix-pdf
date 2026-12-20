@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import {
   FileImage,
+  FilePenLineIcon,
   Files,
   Hash,
   LayoutGrid,
@@ -78,6 +79,14 @@ export const TOOLS: readonly ToolMeta[] = [
     description:
       "Add consistent page numbers with custom formats, anchors, and starting values.",
     icon: Hash,
+  },
+  {
+    id: "edit",
+    name: "Edit",
+    tagline: "Change text in place",
+    description:
+      "Replace existing text or add new text directly on the page, then download the edited PDF without a Word round-trip.",
+    icon: FilePenLineIcon,
   },
   {
     id: "fill-sign",

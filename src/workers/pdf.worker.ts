@@ -15,6 +15,12 @@ import {
 } from "pdf-lib";
 
 import { anchorPoint } from "../lib/pdf/anchors";
+import {
+  clampFontSize,
+  coverRectForLine,
+  normalizeEditText,
+  type EditStyle,
+} from "../lib/edit/pdf-edit";
 import { isUntouchedSingleSource, shouldKeepOriginal } from "../lib/pdf/optimize";
 import { sanitizePdfText, wrapText } from "../lib/office/word-layout";
 import type { DocxBlock, DocxRunData } from "../lib/office/types";
@@ -27,6 +33,7 @@ import type {
   ImagesToPdfOptions,
   PageNumberOptions,
   PageSpec,
+  PageTextEdit,
   PdfJob,
   PdfOutputPayload,
   PdfResult,
@@ -598,6 +605,78 @@ async function applySignatures(
   }
 }
 
+function standardFontForStyle(style: EditStyle): StandardFonts {
+  if (style.family === "times") {
+    if (style.bold && style.italic) return StandardFonts.TimesRomanBoldItalic;
+    if (style.bold) return StandardFonts.TimesRomanBold;
+    if (style.italic) return StandardFonts.TimesRomanItalic;
+    return StandardFonts.TimesRoman;
+  }
+  if (style.family === "courier") {
+    if (style.bold && style.italic) return StandardFonts.CourierBoldOblique;
+    if (style.bold) return StandardFonts.CourierBold;
+    if (style.italic) return StandardFonts.CourierOblique;
+    return StandardFonts.Courier;
+  }
+  if (style.bold && style.italic) return StandardFonts.HelveticaBoldOblique;
+  if (style.bold) return StandardFonts.HelveticaBold;
+  if (style.italic) return StandardFonts.HelveticaOblique;
+  return StandardFonts.Helvetica;
+}
+
+async function applyTextEdits(
+  document: PDFDocument,
+  edits: PageTextEdit[],
+  jobId: string,
+  onProgress?: (progress: ProgressUpdate) => void,
+): Promise<void> {
+  const pages = document.getPages();
+  const fonts = new Map<string, PDFFont>();
+
+  for (let position = 0; position < edits.length; position += 1) {
+    assertNotCancelled(jobId);
+    const edit = edits[position];
+    if (!edit) continue;
+    const page = pages[edit.pageIndex];
+    if (!page) continue;
+
+    const fontSize = clampFontSize(edit.style.fontSize);
+    const text = normalizeEditText(edit.text);
+
+    if (edit.kind === "replace" && edit.style.coverColor) {
+      const cover = coverRectForLine(
+        { x: edit.x, y: edit.y, width: edit.width, height: edit.height },
+        fontSize,
+      );
+      page.drawRectangle({
+        x: cover.x,
+        y: cover.y,
+        width: cover.width,
+        height: cover.height,
+        color: hexToRgb(edit.style.coverColor),
+      });
+    }
+
+    if (text) {
+      const key = `${edit.style.family}:${edit.style.bold ? "b" : ""}${edit.style.italic ? "i" : ""}`;
+      let font = fonts.get(key);
+      if (!font) {
+        font = await document.embedFont(standardFontForStyle(edit.style));
+        fonts.set(key, font);
+      }
+      page.drawText(text, {
+        x: edit.x,
+        y: edit.y,
+        size: fontSize,
+        font,
+        color: hexToRgb(edit.style.color),
+      });
+    }
+
+    report(onProgress, "Applying text edits", position + 1, edits.length);
+  }
+}
+
 function applyFormValues(
   document: PDFDocument,
   values: Record<string, FormValue>,
@@ -1071,6 +1150,23 @@ async function runJob(
           onProgress,
         );
         await applySignatures(document, job.signatures, job.id, onProgress);
+        applyMetadata(document, job.options);
+        const file = await saveDocument(
+          document,
+          pdfName(job.options.baseName),
+          job.pages.length,
+        );
+        return { outputs: [file] };
+      }
+      case "edit-text": {
+        const docs = await loadSourceDocs(job.sources, job.id, onProgress);
+        const document = await buildDocument(
+          docs,
+          job.pages,
+          job.id,
+          onProgress,
+        );
+        await applyTextEdits(document, job.edits, job.id, onProgress);
         applyMetadata(document, job.options);
         const file = await saveDocument(
           document,
