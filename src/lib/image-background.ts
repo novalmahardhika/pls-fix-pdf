@@ -416,6 +416,117 @@ export function buildRoundedPolygonPoints(
   return rounded;
 }
 
+/** Strongest gradient the magnetic lasso treats as a full-strength edge. */
+const MAX_EDGE_STRENGTH = 700;
+
+const edgeStrengthCache = new WeakMap<PixelBuffer, Float32Array>();
+
+/**
+ * Computes a per-pixel Sobel gradient magnitude over RGBA (cached per buffer)
+ * so the magnetic lasso can look for nearby edges on every pointer move.
+ * Alpha participates, so cutout boundaries attract the lasso too.
+ */
+export function computeEdgeStrength(image: PixelBuffer): Float32Array {
+  const cached = edgeStrengthCache.get(image);
+  if (cached) return cached;
+
+  const { width, height, data } = image;
+  const strength = new Float32Array(width * height);
+  const channelAt = (x: number, y: number, channel: number): number => {
+    const clampedX = Math.max(0, Math.min(width - 1, x));
+    const clampedY = Math.max(0, Math.min(height - 1, y));
+    return data[(clampedY * width + clampedX) * 4 + channel] ?? 0;
+  };
+
+  for (let y = 1; y < height - 1; y += 1) {
+    for (let x = 1; x < width - 1; x += 1) {
+      let best = 0;
+      for (let channel = 0; channel < 4; channel += 1) {
+        const topLeft = channelAt(x - 1, y - 1, channel);
+        const top = channelAt(x, y - 1, channel);
+        const topRight = channelAt(x + 1, y - 1, channel);
+        const left = channelAt(x - 1, y, channel);
+        const right = channelAt(x + 1, y, channel);
+        const bottomLeft = channelAt(x - 1, y + 1, channel);
+        const bottom = channelAt(x, y + 1, channel);
+        const bottomRight = channelAt(x + 1, y + 1, channel);
+        const gradientX =
+          topRight +
+          2 * right +
+          bottomRight -
+          (topLeft + 2 * left + bottomLeft);
+        const gradientY =
+          bottomLeft +
+          2 * bottom +
+          bottomRight -
+          (topLeft + 2 * top + topRight);
+        best = Math.max(best, Math.hypot(gradientX, gradientY));
+      }
+      strength[y * width + x] = best;
+    }
+  }
+
+  edgeStrengthCache.set(image, strength);
+  return strength;
+}
+
+export interface EdgeSnapOptions {
+  /** Search radius as a fraction of the image's longer side. */
+  radius: number;
+  /** 0..1; higher values require stronger gradients before snapping. */
+  sensitivity: number;
+}
+
+/**
+ * Snaps a normalized point to the strongest image edge within the search
+ * radius, like a magnetic lasso. Edges are scored by gradient strength with a
+ * tie-break toward the cursor; when nothing qualifies, the original point is
+ * returned unchanged.
+ */
+export function snapPointToEdge(
+  image: PixelBuffer,
+  point: BackgroundStrokePoint,
+  options: EdgeSnapOptions,
+): BackgroundStrokePoint {
+  const { width, height } = image;
+  if (width <= 0 || height <= 0) return point;
+
+  const strength = computeEdgeStrength(image);
+  const radius = Math.max(1, options.radius * Math.max(width, height));
+  const centerX = point.x * width;
+  const centerY = point.y * height;
+  const minX = Math.max(1, Math.floor(centerX - radius));
+  const maxX = Math.min(width - 2, Math.ceil(centerX + radius));
+  const minY = Math.max(1, Math.floor(centerY - radius));
+  const maxY = Math.min(height - 2, Math.ceil(centerY + radius));
+  const sensitivity = Math.min(1, Math.max(0, options.sensitivity));
+  const minStrength = (1 - sensitivity) * MAX_EDGE_STRENGTH;
+
+  let bestX = -1;
+  let bestY = -1;
+  let bestScore = 0;
+
+  for (let y = minY; y <= maxY; y += 1) {
+    const dy = y + 0.5 - centerY;
+    for (let x = minX; x <= maxX; x += 1) {
+      const dx = x + 0.5 - centerX;
+      const distance = Math.hypot(dx, dy);
+      if (distance > radius) continue;
+      const value = strength[y * width + x] ?? 0;
+      if (value < minStrength) continue;
+      const score = value * (1 - 0.5 * (distance / radius));
+      if (score > bestScore) {
+        bestScore = score;
+        bestX = x;
+        bestY = y;
+      }
+    }
+  }
+
+  if (bestX < 0 || bestY < 0) return point;
+  return { x: bestX / width, y: bestY / height };
+}
+
 /**
  * Rasterizes a closed polygon with an even-odd scanline fill using pixel
  * centers, so self-intersections and holes behave like a standard lasso.

@@ -1238,6 +1238,86 @@ test.describe("landing and workspace", () => {
     expect(png.pixels[2]).toEqual([17, 24, 39, 255]);
   });
 
+  test("snaps magnetic lasso points to image edges before removal", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+    const canvas = page.getByRole("img", { name: "Background preview" });
+    await expect(canvas).toBeVisible();
+    await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 47, 58)).toEqual([17, 24, 39, 255]);
+
+    const clickPoint = async (x: number, y: number) => {
+      const box = await canvas.boundingBox();
+      if (!box) throw new Error("Missing preview canvas box");
+      await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+    };
+
+    await page
+      .getByRole("group", { name: "Selection tool" })
+      .getByRole("button", { name: "Magnetic lasso", exact: true })
+      .click();
+    await expect(page.getByText("Snap radius", { exact: true })).toBeVisible();
+    await expect(page.getByText("6%", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Edge sensitivity", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "Click near an edge on the preview; points snap to it automatically.",
+      ),
+    ).toBeVisible();
+
+    // Click just right of the subject's left edge, just left of its right
+    // edge, and just below its top edge: each point snaps onto that edge.
+    await clickPoint(0.3, 0.5);
+    await clickPoint(0.7, 0.5);
+    await clickPoint(0.5, 0.3);
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByText(
+        "1 selection ready. Apply below to remove or restore these areas.",
+      ),
+    ).toBeVisible();
+
+    // (47, 58) sits inside the snapped triangle but outside the triangle the
+    // raw clicks would have drawn, so it proves the points were pulled to
+    // the edges before the selection was staged.
+    await expect
+      .poll(() => previewOverlayAlpha(page, 47, 58))
+      .toBeGreaterThan(50);
+    await expect
+      .poll(() => previewOverlayAlpha(page, 80, 45))
+      .toBeGreaterThan(50);
+    expect(await previewOverlayAlpha(page, 50, 80)).toBe(0);
+    expect(await previewPixel(page, 80, 45)).toEqual([17, 24, 39, 255]);
+
+    await page
+      .getByRole("button", { name: "Remove selected", exact: true })
+      .click();
+    await expect.poll(() => previewPixel(page, 47, 58)).toEqual([0, 0, 0, 0]);
+    await expect.poll(() => previewPixel(page, 80, 45)).toEqual([0, 0, 0, 0]);
+    expect(await previewPixel(page, 50, 80)).toEqual([17, 24, 39, 255]);
+
+    // The full-resolution export reuses the snapped geometry.
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download PNG image" }).click();
+    const download = await downloadPromise;
+    const filePath = await download.path();
+    if (!filePath) throw new Error("PNG download had no path");
+    const png = await sampleImagePixels(page, await readFile(filePath), [
+      { x: 47, y: 58 },
+      { x: 80, y: 45 },
+      { x: 50, y: 80 },
+    ]);
+    expect(png.width).toBe(160);
+    expect(png.height).toBe(120);
+    expect(png.pixels[0]).toEqual([0, 0, 0, 0]);
+    expect(png.pixels[1]).toEqual([0, 0, 0, 0]);
+    expect(png.pixels[2]).toEqual([17, 24, 39, 255]);
+  });
+
   test("fills a form without flattening", async ({ page }) => {
     await upload(page, ["sample-form.pdf"]);
     await page
