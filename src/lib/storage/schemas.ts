@@ -28,6 +28,7 @@ const toolIds = [
   "edit",
   "fill-sign",
   "background",
+  "scan",
 ] as const satisfies readonly ToolId[];
 
 export const activityEntrySchema = z.object({

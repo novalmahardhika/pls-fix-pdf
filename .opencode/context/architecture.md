@@ -44,10 +44,10 @@ Workspace
 ```
 
 - The main area routes on `activeTool` (plus `fillSignTab` for Fill & sign) in
-  `workspace.tsx`. Background, Edit, and Signing stages fit their preview to
-  the viewport; the panel mirrors a compact canvas only while the mobile sheet
-  is open (Edit instead lists the page's text lines in the panel), so only one
-  interactive surface is active per breakpoint.
+  `workspace.tsx`. Background, Edit, Scan, and Signing stages fit their preview
+  to the viewport; the panel mirrors a compact canvas only while the mobile
+  sheet is open (Edit instead lists the page's text lines in the panel), so
+  only one interactive surface is active per breakpoint.
 
 - `src/components/app/inspector.tsx` renders `InspectorAside` on large screens
   and `InspectorSheet` on small screens; only one is mounted per breakpoint via
@@ -88,6 +88,7 @@ Dropzone / FilePickButton
 | Session signatures | `useSignaturesStore` | No |
 | Session signature placements + selected signature/placement | `useSigningStore` | No |
 | Session pending text edits + selection/placement mode | `useEditStore` | No |
+| Session scan pages + camera dialog + active page | `useScanStore` | No |
 | Job progress | `useProcessingStore` | No |
 | Preferences | `usePreferencesStore` | Yes (`pfd:v1:preferences`) |
 | Export history | `useActivityStore` | Yes (`pfd:v1:activity`) |

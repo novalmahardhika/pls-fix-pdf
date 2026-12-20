@@ -7,6 +7,7 @@ import { EditStage } from "@/components/app/edit-stage";
 import { InspectorAside, InspectorSheet } from "@/components/app/inspector";
 import { PageGrid } from "@/components/app/page-grid";
 import { ProcessingOverlay } from "@/components/app/processing-overlay";
+import { ScanStage } from "@/components/app/scan-stage";
 import { SigningStage } from "@/components/app/signing-stage";
 import { ToolRail } from "@/components/app/tool-rail";
 import { TopBar } from "@/components/app/top-bar";
@@ -47,6 +48,8 @@ export function Workspace() {
           <BackgroundStage />
         ) : activeTool === "edit" ? (
           <EditStage />
+        ) : activeTool === "scan" ? (
+          <ScanStage />
         ) : showSigningStage ? (
           <SigningStage />
         ) : (

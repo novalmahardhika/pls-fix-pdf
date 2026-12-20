@@ -10,7 +10,8 @@ export type ToolId =
   | "page-numbers"
   | "edit"
   | "fill-sign"
-  | "background";
+  | "background"
+  | "scan";
 
 export interface SourceDocument {
   id: string;

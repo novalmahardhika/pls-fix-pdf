@@ -28,6 +28,7 @@ import {
 } from "@/lib/pdf/pdfjs";
 import { isUntouchedSingleSource, shouldKeepOriginal } from "@/lib/pdf/optimize";
 import { parsePageSelection } from "@/lib/pdf/ranges";
+import { MAX_SCAN_SIDE, renderScanPageToBlob } from "@/lib/scan/scan-image";
 import type { PageAnchor } from "@/lib/pdf/anchors";
 import type { FormValue, SourceDocument, ToolId, WorkspacePage } from "@/lib/pdf/types";
 import type {
@@ -49,6 +50,7 @@ import { useDocumentsStore } from "@/lib/stores/documents-store";
 import type { PdfTextEdit } from "@/lib/stores/edit-store";
 import { useIntakeStore } from "@/lib/stores/intake-store";
 import { useProcessingStore } from "@/lib/stores/processing-store";
+import { useScanStore } from "@/lib/stores/scan-store";
 import type { SignatureAsset } from "@/lib/pdf/types";
 
 interface WorkspaceSnapshot {
@@ -382,6 +384,31 @@ export async function optimizePdf(options: {
   }
 }
 
+export interface ImagePdfLayoutOptions {
+  baseName: string;
+  pageSize: "fit" | "a4" | "letter";
+  orientation: "auto" | "portrait" | "landscape";
+  margin: number;
+}
+
+function imagePdfJob(
+  jobId: string,
+  images: ImagePayload[],
+  options: ImagePdfLayoutOptions,
+): PdfJob {
+  return {
+    id: jobId,
+    kind: "images-to-pdf",
+    images,
+    options: {
+      baseName: options.baseName,
+      pageSize: options.pageSize,
+      orientation: options.orientation,
+      margin: options.margin,
+    },
+  };
+}
+
 export async function imagesToPdf(options: {
   files: File[];
   pageSize: "fit" | "a4" | "letter";
@@ -424,17 +451,12 @@ export async function imagesToPdf(options: {
 
     useProcessingStore.getState().start(jobId, "Building PDF", images.length);
     const result = await runPdfJob(
-      {
-        id: jobId,
-        kind: "images-to-pdf",
-        images,
-        options: {
-          baseName,
-          pageSize: options.pageSize,
-          orientation: options.orientation,
-          margin: options.margin,
-        },
-      },
+      imagePdfJob(jobId, images, {
+        baseName,
+        pageSize: options.pageSize,
+        orientation: options.orientation,
+        margin: options.margin,
+      }),
       (progress) => useProcessingStore.getState().update(progress),
     );
 
@@ -448,6 +470,77 @@ export async function imagesToPdf(options: {
     reportError(error);
     return false;
   } finally {
+    useProcessingStore.getState().finish();
+  }
+}
+
+export async function scanToPdf(options: {
+  pageSize: "fit" | "a4" | "letter";
+  orientation: "auto" | "portrait" | "landscape";
+  margin: number;
+  baseName?: string;
+}): Promise<boolean> {
+  const jobId = createId();
+  try {
+    const scanPages = useScanStore.getState().pages;
+    if (scanPages.length === 0) {
+      throw new AppError("empty", "Capture or add at least one photo.");
+    }
+
+    useProcessingStore
+      .getState()
+      .start(jobId, "Preparing scans", scanPages.length);
+
+    const images: ImagePayload[] = [];
+    for (let index = 0; index < scanPages.length; index += 1) {
+      assertRenderNotCancelled(jobId);
+      const page = scanPages[index];
+      if (!page) continue;
+      const rendered = await renderScanPageToBlob(page, {
+        maxSide: MAX_SCAN_SIDE,
+        quality: 0.92,
+      });
+      images.push({
+        name: `scan-${index + 1}.jpg`,
+        bytes: rendered.bytes,
+        type: "jpg",
+        width: rendered.width,
+        height: rendered.height,
+      });
+      useProcessingStore.getState().update({
+        phase: "Preparing scans",
+        completed: index + 1,
+        total: scanPages.length,
+      });
+    }
+
+    const firstName = scanPages[0]?.name ?? "scan";
+    const baseName = sanitizeFileName(
+      options.baseName ?? (firstName.replace(/\.[^.]+$/, "") || "scan"),
+    );
+
+    useProcessingStore.getState().start(jobId, "Building PDF", images.length);
+    const result = await runPdfJob(
+      imagePdfJob(jobId, images, {
+        baseName,
+        pageSize: options.pageSize,
+        orientation: options.orientation,
+        margin: options.margin,
+      }),
+      (progress) => useProcessingStore.getState().update(progress),
+    );
+
+    deliver(result.outputs, {
+      baseName,
+      tool: "scan",
+      action: "Scanned PDF",
+    });
+    return true;
+  } catch (error) {
+    reportError(error);
+    return false;
+  } finally {
+    clearRenderCancellation(jobId);
     useProcessingStore.getState().finish();
   }
 }

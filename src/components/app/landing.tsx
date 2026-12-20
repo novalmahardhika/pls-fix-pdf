@@ -22,6 +22,7 @@ import { useFileIntake } from "@/hooks/use-file-intake";
 import { MAX_PDF_MB } from "@/lib/config";
 import type { ToolId } from "@/lib/pdf/types";
 import { useEditorStore } from "@/lib/stores/editor-store";
+import { useScanStore } from "@/lib/stores/scan-store";
 import { TOOLS } from "@/lib/tools";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +37,7 @@ const TOOL_ACCENTS: Record<ToolId, string> = {
   edit: "bg-teal-500/10 text-teal-600 dark:text-teal-400",
   "fill-sign": "bg-orange-500/10 text-orange-600 dark:text-orange-400",
   background: "bg-pink-500/10 text-pink-600 dark:text-pink-400",
+  scan: "bg-lime-500/10 text-lime-600 dark:text-lime-400",
 };
 
 const STEPS = [
@@ -67,6 +69,11 @@ export function Landing() {
   const setTool = useEditorStore((state) => state.setTool);
 
   const startTool = (tool: ToolId) => {
+    if (tool === "scan") {
+      useScanStore.getState().openSession();
+      setTool("scan");
+      return;
+    }
     pendingTool.current = tool;
     setPickingTool(tool);
     inputRef.current?.click();
@@ -148,7 +155,8 @@ export function Landing() {
               </h1>
               <p className="mx-auto max-w-2xl text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">
                 Merge, organize, split, compress, convert, watermark, number,
-                fill, and sign PDFs. Compress images, remove or replace image
+                fill, and sign PDFs. Scan document photos into a PDF, compress
+                images, remove or replace image
                 backgrounds, and convert PDF ↔ Word too — all inside your
                 browser. Your files never leave this tab.
               </p>

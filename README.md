@@ -5,7 +5,7 @@
 # Pls Fix PDF
 
 A local-first PDF toolkit. Merge, organize, split, compress, convert,
-watermark, number, edit, fill, and sign PDFs - all inside your browser.
+watermark, number, edit, scan, fill, and sign PDFs - all inside your browser.
 
 **Files never leave the tab.** There is no API, database, upload, analytics, or
 third-party script. PDF bytes stay in memory; only preferences and a capped
@@ -25,6 +25,7 @@ export history are written to `localStorage`.
 | Edit | Replace or delete existing text lines and add new text directly on the page, with font family, size, style, color, and a background cover |
 | Fill & sign | Fill AcroForm fields, flatten, and place drawn/typed signatures on a large page stage |
 | Background | Remove an image background and replace it with transparency, a solid color, or another image |
+| Scan | Capture document photos with the camera or add images, crop/rotate/filter each page, and export one PDF |
 
 Also included: encrypted-PDF detection, 5,000-page guard, 100 MB default file
 limit, dark mode, keyboard shortcuts (undo/redo, delete, rotate, select all,
@@ -112,6 +113,9 @@ pnpm preview
   built-in Latin fonts. Legacy `.doc`, embedded images/charts, and complex
   layouts are not preserved.
 - Signatures exist for the current session only.
+- Scan exports photo pages only: there is no OCR, automatic edge detection, or
+  perspective correction. Camera capture needs permission and a secure
+  connection (HTTPS or localhost).
 - Very large or complex PDFs depend on browser memory and canvas limits.
 
 ## Project docs
