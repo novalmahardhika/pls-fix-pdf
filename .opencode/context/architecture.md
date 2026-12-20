@@ -36,10 +36,16 @@ stores and returns to the landing screen.
 Workspace
   TopBar        file summary, undo/redo, add files, activity, theme, export
   ToolRail      active tool + status + privacy
-  PageGrid      sortable lazy thumbnails, selection, zoom, single/grid view
+  Main area     PageGrid by default; BackgroundStage for image backgrounds
+                and SigningStage for Fill & sign → Sign when pages exist
   Inspector     desktop aside / mobile sheet with the active tool panel
   ProcessingOverlay   progress + cancel
 ```
+
+- The main area routes on `activeTool` (plus `fillSignTab` for Fill & sign) in
+  `workspace.tsx`. Both stages fit their preview to the viewport and mirror a
+  compact canvas into the panel only while the mobile sheet is open, so only
+  one interactive canvas is mounted per breakpoint.
 
 - `src/components/app/inspector.tsx` renders `InspectorAside` on large screens
   and `InspectorSheet` on small screens; only one is mounted per breakpoint via
@@ -75,10 +81,10 @@ Dropzone / FilePickButton
 | State | Store | Persisted |
 | --- | --- | --- |
 | Source docs + page order/history | `useDocumentsStore` | No |
-| Active tool, selection, zoom, view mode, inspector | `useEditorStore` | No |
+| Active tool, selection, zoom, view mode, inspector, Fill & sign tab | `useEditorStore` | No |
 | Image intake queue | `useIntakeStore` | No |
 | Session signatures | `useSignaturesStore` | No |
-| Session signature placements | `useSigningStore` | No |
+| Session signature placements + selected signature/placement | `useSigningStore` | No |
 | Job progress | `useProcessingStore` | No |
 | Preferences | `usePreferencesStore` | Yes (`pfd:v1:preferences`) |
 | Export history | `useActivityStore` | Yes (`pfd:v1:activity`) |
