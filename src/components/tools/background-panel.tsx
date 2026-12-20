@@ -9,6 +9,7 @@ import {
   ImagePlusIcon,
   ImageUpIcon,
   LassoSelectIcon,
+  MagnetIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   Trash2Icon,
@@ -234,6 +235,11 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
       label: "Polygonal lasso",
       icon: <LassoSelectIcon className="size-3.5" aria-hidden="true" />,
     },
+    {
+      value: "magnetic",
+      label: "Magnetic lasso",
+      icon: <MagnetIcon className="size-3.5" aria-hidden="true" />,
+    },
   ];
 
   const brushModeOptions: readonly {
@@ -385,7 +391,7 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
 
           <PanelSection
             title="Manual selection"
-            description="Select areas with the brush or polygonal lasso, then apply them as removal or restore. Nothing changes until you apply."
+            description="Select areas with the brush, polygonal lasso, or magnetic lasso, then apply them as removal or restore. Nothing changes until you apply."
           >
             <Segmented
               label="Selection tool"
@@ -411,6 +417,32 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
               />
             ) : (
               <div className="flex flex-col gap-3">
+                {background.selectionTool === "magnetic" ? (
+                  <>
+                    <RangeField
+                      label="Snap radius"
+                      value={background.magneticRadius}
+                      min={2}
+                      max={15}
+                      step={1}
+                      format={(value) => `${value}%`}
+                      onValueChange={background.setMagneticRadius}
+                    />
+                    <RangeField
+                      label="Edge sensitivity"
+                      value={background.magneticSensitivity}
+                      min={10}
+                      max={100}
+                      step={5}
+                      format={(value) => `${value}%`}
+                      onValueChange={background.setMagneticSensitivity}
+                    />
+                    <InlineNote>
+                      Clicks snap to the strongest nearby edge inside the snap
+                      radius. Raise the sensitivity to catch fainter edges.
+                    </InlineNote>
+                  </>
+                ) : null}
                 <ToggleField
                   label="Round corners"
                   description="Smooth lasso corners into rounded curves."
@@ -433,7 +465,9 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
                     ? draftPointCount >= 3
                       ? `${pluralize(draftPointCount, "polygon point")} placed. Click the first point, press Enter, or use Finish polygon to close the selection.`
                       : `${pluralize(draftPointCount, "polygon point")} placed. Add ${3 - draftPointCount} more ${3 - draftPointCount === 1 ? "point" : "points"} to form an area.`
-                    : "Click around an area on the preview to place polygon points."}
+                    : background.selectionTool === "magnetic"
+                      ? "Click near an edge on the preview; points snap to it automatically."
+                      : "Click around an area on the preview to place polygon points."}
                 </p>
                 <div className="grid grid-cols-2 gap-1.5">
                   <Button

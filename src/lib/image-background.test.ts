@@ -9,6 +9,7 @@ import {
   detectBackgroundMask,
   flattenImage,
   parseHexColor,
+  snapPointToEdge,
   type BackgroundReplacement,
 } from "./image-background";
 import type { PixelBuffer } from "./pixels";
@@ -545,5 +546,93 @@ describe("flattenImage", () => {
     );
     expect(at(result, 0, 0)).toEqual([255, 255, 255, 255]);
     expect(at(result, 0, 1)).toEqual([255, 255, 255, 255]);
+  });
+});
+
+describe("snapPointToEdge", () => {
+  const subject = fromMap([
+    "wwwwwwwwww",
+    "wwwwwwwwww",
+    "wwwwwwwwww",
+    "ww####wwww",
+    "ww####wwww",
+    "ww####wwww",
+    "ww####wwww",
+    "wwwwwwwwww",
+    "wwwwwwwwww",
+  ]);
+
+  it("snaps a point near a hard edge onto that edge", () => {
+    const snapped = snapPointToEdge(
+      subject,
+      { x: 0.28, y: 5.5 / 9 },
+      { radius: 0.3, sensitivity: 0.3 },
+    );
+
+    // The subject's left edge sits at column 2 of 10.
+    expect(snapped.x).toBeCloseTo(0.2, 5);
+    expect(snapped.y).toBeGreaterThanOrEqual(4 / 9);
+    expect(snapped.y).toBeLessThanOrEqual(6 / 9);
+  });
+
+  it("leaves the point unchanged when no edge qualifies", () => {
+    const point = { x: 0.5, y: 0.5 };
+    expect(
+      snapPointToEdge(solid(6, 6, [255, 255, 255, 255]), point, {
+        radius: 0.5,
+        sensitivity: 0.3,
+      }),
+    ).toEqual(point);
+
+    // A real edge, but outside the search radius.
+    expect(
+      snapPointToEdge(subject, { x: 0.9, y: 0.5 }, {
+        radius: 0.05,
+        sensitivity: 0.3,
+      }),
+    ).toEqual({ x: 0.9, y: 0.5 });
+  });
+
+  it("only snaps when the gradient clears the sensitivity threshold", () => {
+    // Two near-identical tones: a gradient far below a full-strength edge.
+    const width = 5;
+    const height = 5;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const offset = (y * width + x) * 4;
+        const tone = y < 2 ? [240, 242, 248] : [236, 237, 241];
+        data[offset] = tone[0] ?? 0;
+        data[offset + 1] = tone[1] ?? 0;
+        data[offset + 2] = tone[2] ?? 0;
+        data[offset + 3] = 255;
+      }
+    }
+    const faintEdge = { data, width, height };
+    const point = { x: 0.5, y: 0.5 };
+
+    expect(
+      snapPointToEdge(faintEdge, point, { radius: 0.5, sensitivity: 0 }),
+    ).toEqual(point);
+    expect(
+      snapPointToEdge(faintEdge, point, { radius: 0.5, sensitivity: 1 }).y,
+    ).toBeCloseTo(2 / 5, 5);
+  });
+
+  it("snaps to alpha edges of a transparent cutout", () => {
+    const cutout = fromMap([
+      "........",
+      "........",
+      "########",
+      "########",
+    ]);
+    const snapped = snapPointToEdge(
+      cutout,
+      { x: 0.4, y: 0.6 },
+      { radius: 0.5, sensitivity: 0.3 },
+    );
+
+    expect(snapped.y).toBeCloseTo(2 / 4, 5);
+    expect(snapped.x).toBeCloseTo(3 / 8, 5);
   });
 });

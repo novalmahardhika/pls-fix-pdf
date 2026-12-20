@@ -94,9 +94,9 @@ export function BackgroundStage() {
             </h2>
             <p className="text-sm leading-relaxed text-muted-foreground">
               Choose a PNG, JPG, or WebP image. Automatic removal runs locally,
-              then drag with the brush or click polygon lasso points on the
-              large preview to select areas to remove or restore. Nothing is
-              uploaded.
+              then drag with the brush or click lasso points — polygonal or
+              magnetic — on the large preview to select areas to remove or
+              restore. Nothing is uploaded.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2">

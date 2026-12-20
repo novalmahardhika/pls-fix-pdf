@@ -14,6 +14,7 @@ import {
   buildRoundedPolygonPoints,
   composeBackground,
   createBackgroundReplacement,
+  snapPointToEdge,
   type BackgroundPolygon,
   type BackgroundReplacement,
   type BackgroundSelection,
@@ -183,6 +184,7 @@ export function BackgroundLiveCanvas({
   frameHeight,
 }: BackgroundLiveCanvasProps) {
   const image = useBackgroundPreview();
+  const source = useBackgroundStore((state) => state.source);
   const pendingSelections = useBackgroundStore(
     (state) => state.pendingSelections,
   );
@@ -196,6 +198,10 @@ export function BackgroundLiveCanvas({
   const lassoCornerRadius = useBackgroundStore(
     (state) => state.lassoCornerRadius,
   );
+  const magneticRadius = useBackgroundStore((state) => state.magneticRadius);
+  const magneticSensitivity = useBackgroundStore(
+    (state) => state.magneticSensitivity,
+  );
   const beginStroke = useBackgroundStore((state) => state.beginStroke);
   const extendStroke = useBackgroundStore((state) => state.extendStroke);
 
@@ -203,10 +209,27 @@ export function BackgroundLiveCanvas({
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const maskRef = useRef<HTMLCanvasElement | null>(null);
   const ringRef = useRef<HTMLDivElement>(null);
+  const snapRingRef = useRef<HTMLDivElement>(null);
   const pointerIdRef = useRef<number | null>(null);
   const [hoverPoint, setHoverPoint] = useState<BackgroundStrokePoint | null>(
     null,
   );
+
+  /** The draft preview point; magnetic lasso snaps it to a nearby edge. */
+  const previewPoint = useMemo(() => {
+    if (!hoverPoint) return null;
+    if (selectionTool !== "magnetic" || !source) return hoverPoint;
+    return snapPointToEdge(source.preview, hoverPoint, {
+      radius: magneticRadius / 100,
+      sensitivity: magneticSensitivity / 100,
+    });
+  }, [
+    hoverPoint,
+    selectionTool,
+    source,
+    magneticRadius,
+    magneticSensitivity,
+  ]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -256,8 +279,8 @@ export function BackgroundLiveCanvas({
       ? lassoCornerRadius / 100
       : 0;
     const previewPoints =
-      hoverPoint && draftPolygon.length > 0
-        ? [...draftPolygon, hoverPoint]
+      previewPoint && draftPolygon.length > 0
+        ? [...draftPolygon, previewPoint]
         : draftPolygon;
     if (previewPoints.length > 0) {
       const draft: BackgroundPolygon = {
@@ -321,7 +344,7 @@ export function BackgroundLiveCanvas({
   }, [
     pendingSelections,
     draftPolygon,
-    hoverPoint,
+    previewPoint,
     brushMode,
     lassoRoundCorners,
     lassoCornerRadius,
@@ -388,6 +411,27 @@ export function BackgroundLiveCanvas({
     if (ringRef.current) ringRef.current.style.opacity = "0";
   };
 
+  const updateSnapRing = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const ring = snapRingRef.current;
+    if (!ring || selectionTool !== "magnetic") return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const x = Math.min(rect.width, Math.max(0, event.clientX - rect.left));
+    const y = Math.min(rect.height, Math.max(0, event.clientY - rect.top));
+    const radius = Math.max(
+      8,
+      (magneticRadius / 100) * Math.max(rect.width, rect.height),
+    );
+    ring.style.width = `${radius * 2}px`;
+    ring.style.height = `${radius * 2}px`;
+    ring.style.transform = `translate(${x - radius}px, ${y - radius}px)`;
+    ring.style.opacity = "1";
+  };
+
+  const hideSnapRing = () => {
+    if (snapRingRef.current) snapRingRef.current.style.opacity = "0";
+  };
+
   const finishPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (pointerIdRef.current !== event.pointerId) return;
     pointerIdRef.current = null;
@@ -397,7 +441,12 @@ export function BackgroundLiveCanvas({
   };
 
   const handleLassoClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
-    if (selectionTool !== "lasso" || event.detail > 1) return;
+    if (
+      (selectionTool !== "lasso" && selectionTool !== "magnetic") ||
+      event.detail > 1
+    ) {
+      return;
+    }
     const rect = event.currentTarget.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const state = useBackgroundStore.getState();
@@ -413,10 +462,17 @@ export function BackgroundLiveCanvas({
         return;
       }
     }
-    state.addPolygonPoint(
-      normalizedPoint(event.currentTarget, event.clientX, event.clientY),
-    );
-    setHoverPoint(null);
+    const raw = normalizedPoint(event.currentTarget, event.clientX, event.clientY);
+    const point =
+      selectionTool === "magnetic" && source
+        ? snapPointToEdge(source.preview, raw, {
+            radius: magneticRadius / 100,
+            sensitivity: magneticSensitivity / 100,
+          })
+        : raw;
+    state.addPolygonPoint(point);
+    // Keep the hover preview (and snap ring) alive after a magnetic click.
+    setHoverPoint(selectionTool === "magnetic" ? raw : null);
   };
 
   return (
@@ -434,9 +490,11 @@ export function BackgroundLiveCanvas({
         role="img"
         aria-label="Background preview"
         title={
-          selectionTool === "lasso"
-            ? "Click to place polygon points. Click the first point, double-click, or press Enter to close. Backspace removes the last point and Escape cancels."
-            : "Drag to select areas to remove or restore. Nothing changes until you apply the selection."
+          selectionTool === "magnetic"
+            ? "Click near an edge to place points that snap to it. Click the first point, double-click, or press Enter to close. Backspace removes the last point and Escape cancels."
+            : selectionTool === "lasso"
+              ? "Click to place polygon points. Click the first point, double-click, or press Enter to close. Backspace removes the last point and Escape cancels."
+              : "Drag to select areas to remove or restore. Nothing changes until you apply the selection."
         }
         onPointerDown={(event) => {
           if (selectionTool !== "brush") return;
@@ -453,6 +511,9 @@ export function BackgroundLiveCanvas({
             extendStroke(pointFromEvent(event));
             return;
           }
+          if (selectionTool === "magnetic") {
+            updateSnapRing(event);
+          }
           if (draftPolygon.length > 0) {
             setHoverPoint(pointFromEvent(event));
           }
@@ -465,16 +526,18 @@ export function BackgroundLiveCanvas({
         onPointerCancel={finishPointer}
         onPointerEnter={(event) => {
           if (selectionTool === "brush") updateRing(event);
+          if (selectionTool === "magnetic") updateSnapRing(event);
         }}
         onPointerLeave={() => {
           hideRing();
-          if (selectionTool === "lasso" && draftPolygon.length > 0) {
+          hideSnapRing();
+          if (selectionTool !== "brush" && draftPolygon.length > 0) {
             setHoverPoint(null);
           }
         }}
         onClick={handleLassoClick}
         onDoubleClick={(event) => {
-          if (selectionTool !== "lasso") return;
+          if (selectionTool !== "lasso" && selectionTool !== "magnetic") return;
           const state = useBackgroundStore.getState();
           if (state.draftPolygon.length >= 3) {
             event.preventDefault();
@@ -496,6 +559,19 @@ export function BackgroundLiveCanvas({
           ref={ringRef}
           aria-hidden="true"
           className="pointer-events-none absolute top-0 left-0 rounded-full border-2 border-brand bg-brand/10"
+          style={{ width: 0, height: 0, opacity: 0 }}
+        />
+      ) : null}
+      {selectionTool === "magnetic" ? (
+        <div
+          ref={snapRingRef}
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute top-0 left-0 rounded-full border-2",
+            previewPoint
+              ? "border-brand bg-brand/10"
+              : "border-muted-foreground/60 bg-muted-foreground/5",
+          )}
           style={{ width: 0, height: 0, opacity: 0 }}
         />
       ) : null}
