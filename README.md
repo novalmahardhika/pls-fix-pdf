@@ -24,7 +24,7 @@ export history are written to `localStorage`.
 | Page numbers | Custom formats, anchors, starts, skip-first, page ranges |
 | Edit | Replace or delete existing text lines and add new text directly on the page, with font family, size, style, color, and a background cover |
 | Fill & sign | Fill AcroForm fields, flatten, and place drawn/typed signatures on a large page stage |
-| Background | Automatically remove an image background by color tolerance, refine it with a brush, polygonal lasso, or edge-snapping magnetic lasso (with optional rounded corners), then replace it with transparency, a solid color, or another image |
+| Background | Remove an image background and replace it with transparency, a solid color, or another image |
 
 Also included: encrypted-PDF detection, 5,000-page guard, 100 MB default file
 limit, dark mode, keyboard shortcuts (undo/redo, delete, rotate, select all,
