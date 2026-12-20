@@ -29,6 +29,9 @@ interface PageDimensions {
   height: number;
 }
 
+/** Render width for the page preview inside the large workspace stage. */
+const STAGE_THUMBNAIL_WIDTH = THUMBNAIL_WIDTH * 5;
+
 interface SignatureStageProps {
   page: WorkspacePage;
   pageNumber: number;
@@ -37,6 +40,15 @@ interface SignatureStageProps {
   signatures: SignatureAsset[];
   selectedPlacementId: string | null;
   selectedSignature: SignatureAsset | undefined;
+  /**
+   * "panel" keeps the compact, aspect-ratio box used inside the tool panel;
+   * "stage" renders an explicit pixel size for the main workspace stage.
+   */
+  variant?: "panel" | "stage";
+  /** Explicit stage width in pixels (stage variant only). */
+  width?: number;
+  /** Explicit stage height in pixels (stage variant only). */
+  height?: number;
   onSelectPlacement: (id: string | null) => void;
   onUpdatePlacement: (
     id: string,
@@ -314,12 +326,17 @@ export function SignatureStage({
   signatures,
   selectedPlacementId,
   selectedSignature,
+  variant = "panel",
+  width,
+  height,
   onSelectPlacement,
   onUpdatePlacement,
   onRemovePlacement,
   onAddPlacementAt,
 }: SignatureStageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const isStage = variant === "stage";
+  const sizedStage = isStage && Boolean(width) && Boolean(height);
   const signatureById = useMemo(
     () => new Map(signatures.map((signature) => [signature.id, signature])),
     [signatures],
@@ -344,19 +361,24 @@ export function SignatureStage({
         aria-label={`Signature placement preview for page ${pageNumber}`}
         onClick={handleStageClick}
         className={cn(
-          "relative mx-auto w-full max-w-sm rounded-lg border bg-muted/20 shadow-inner",
+          "relative rounded-lg border bg-muted/20 shadow-inner",
+          !sizedStage && "mx-auto w-full max-w-sm",
           pageSize && selectedSignature && "cursor-crosshair",
         )}
-        style={{
-          aspectRatio: pageSize
-            ? `${pageSize.width} / ${pageSize.height}`
-            : "3 / 4",
-        }}
+        style={
+          sizedStage
+            ? { width, height }
+            : {
+                aspectRatio: pageSize
+                  ? `${pageSize.width} / ${pageSize.height}`
+                  : "3 / 4",
+              }
+        }
       >
         <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-lg">
           <PageThumbnail
             page={page}
-            width={THUMBNAIL_WIDTH * 4}
+            width={isStage ? STAGE_THUMBNAIL_WIDTH : THUMBNAIL_WIDTH * 4}
             className="pointer-events-none absolute inset-0 select-none"
           />
         </div>
@@ -392,10 +414,12 @@ export function SignatureStage({
           </div>
         ) : null}
       </div>
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
-        Drag to move, use the corner handle to resize, or focus a signature and
-        nudge it with the arrow keys.
-      </p>
+      {isStage ? null : (
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          Drag to move, use the corner handle to resize, or focus a signature and
+          nudge it with the arrow keys.
+        </p>
+      )}
     </div>
   );
 }

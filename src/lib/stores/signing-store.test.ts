@@ -101,6 +101,21 @@ describe("placement lifecycle cleanup", () => {
     expect(useSigningStore.getState().placements).toHaveLength(0);
   });
 
+  it("tracks the selected signature and clears it with its placements", () => {
+    useSignaturesStore.setState({ signatures: [signature] });
+    useSigningStore.getState().selectSignature(signature.id);
+    expect(useSigningStore.getState().selectedSignatureId).toBe(signature.id);
+
+    // Deleting the signature clears the selection even without placements.
+    useSignaturesStore.getState().removeSignature(signature.id);
+    expect(useSigningStore.getState().selectedSignatureId).toBeNull();
+
+    useSignaturesStore.setState({ signatures: [signature] });
+    useSigningStore.getState().selectSignature(signature.id);
+    useSigningStore.getState().clearPlacements();
+    expect(useSigningStore.getState().selectedSignatureId).toBeNull();
+  });
+
   it("clears placements when signatures are cleared", () => {
     useSignaturesStore.setState({ signatures: [signature] });
     useSigningStore.getState().addPlacement({

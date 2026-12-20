@@ -464,7 +464,15 @@ test.describe("landing and workspace", () => {
     };
     expect(placed.xRatio).toBeCloseTo(0.3, 2);
     expect(placed.yRatio).toBeCloseTo(0.35, 2);
+
+    // The organize grid mirrors the placement on the page card.
+    await page.getByRole("button", { name: "Organize", exact: true }).click();
     await expect(page.locator("[data-page-signature-overlay]")).toHaveCount(1);
+    await page.getByRole("button", { name: "Fill & sign", exact: true }).click();
+    await page.getByRole("tab", { name: "Sign" }).click();
+    await expect(
+      page.getByRole("group", { name: /Signature placement preview for page 1/ }),
+    ).toBeVisible();
 
     const { document } = await readDownloadedPdf(page, "Place signature");
     const signedPage = document.getPages()[0];
@@ -578,6 +586,91 @@ test.describe("landing and workspace", () => {
     const draw = draws[0];
     if (!draw) throw new Error("Uploaded PNG signature was not drawn");
     expect(draw.width / draw.height).toBeCloseTo(208 / 64, 1);
+  });
+
+  test("signs on the main workspace stage and moves between pages", async ({
+    page,
+  }) => {
+    await upload(page, ["sample-3p.pdf"]);
+
+    await page
+      .getByRole("button", { name: "Fill & sign", exact: true })
+      .click();
+    await page.getByRole("tab", { name: "Sign" }).click();
+
+    // The Sign tab swaps the page grid for the large signing stage, and the
+    // panel keeps no second interactive preview on desktop.
+    const stageOne = page.getByRole("group", {
+      name: "Signature placement preview for page 1",
+    });
+    await expect(stageOne).toBeVisible();
+    // The organize grid is gone: its page-card controls are unmounted.
+    await expect(
+      page.getByRole("button", { name: "Actions for page 1" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("group", { name: /Signature placement preview/ }),
+    ).toHaveCount(1);
+
+    await page.getByRole("button", { name: "New signature" }).click();
+    await page.getByRole("tab", { name: "Type" }).click();
+    await page.getByLabel("Name for typed signature").fill("Basel");
+    await page.getByRole("button", { name: "Use typed signature" }).click();
+
+    const signatureOne = page.getByRole("button", {
+      name: /Signature 1 on page 1/,
+    });
+    await expect(signatureOne).toBeVisible();
+    await expect(page.getByText("Page 1 of 3")).toBeVisible();
+
+    // Page 2 starts empty; clicking the stage places the signature there.
+    await page.getByRole("button", { name: "Next page" }).click();
+    const stageTwo = page.getByRole("group", {
+      name: "Signature placement preview for page 2",
+    });
+    await expect(stageTwo).toBeVisible();
+    await expect(page.getByText("Page 2 of 3")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Signature 1 on page 2/ }),
+    ).toHaveCount(0);
+
+    const stageBox = await stageTwo.boundingBox();
+    if (!stageBox) throw new Error("Missing signing stage box");
+    await page.mouse.click(
+      stageBox.x + stageBox.width * 0.3,
+      stageBox.y + stageBox.height * 0.4,
+    );
+    const signatureTwo = page.getByRole("button", {
+      name: /Signature 1 on page 2/,
+    });
+    await expect(signatureTwo).toBeVisible();
+
+    // Navigating back keeps the page-1 placement intact.
+    await page.getByRole("button", { name: "Previous page" }).click();
+    await expect(stageOne).toBeVisible();
+    await expect(signatureOne).toBeVisible();
+
+    const { document } = await readDownloadedPdf(page, "Place 2 signatures");
+    const firstDraws = imageDrawTransforms(document, 0);
+    const secondDraws = imageDrawTransforms(document, 1);
+    expect(firstDraws).toHaveLength(1);
+    expect(secondDraws).toHaveLength(1);
+    expect(firstDraws[0]?.width).toBeCloseTo(0.28 * 595, 0);
+    const secondDraw = secondDraws[0];
+    if (!secondDraw) throw new Error("Signature was not drawn on page 2");
+    // Page 2 of the fixture is landscape and unrotated.
+    const secondPage = document.getPages()[1];
+    const secondSize = secondPage.getSize();
+    expect(secondPage.getRotation().angle).toBe(0);
+    expect(secondDraw.width).toBeCloseTo(0.28 * secondSize.width, 0);
+    // The click landed at 30% / 40% of the page; PDF y grows upward. Allow
+    // for sub-pixel rounding of the pointer position.
+    expect(
+      Math.abs(secondDraw.center.x - 0.3 * secondSize.width),
+    ).toBeLessThan(4);
+    expect(
+      Math.abs(secondDraw.center.y - (1 - 0.4) * secondSize.height),
+    ).toBeLessThan(4);
   });
 
   test("removes an image background and replaces it with a solid color", async ({
@@ -1419,5 +1512,49 @@ test.describe("mobile layout", () => {
       await expect(download).toBeVisible();
       await expectInViewport(download, width);
     }
+  });
+
+  test("signs with the sheet stage and the main workspace stage", async ({
+    page,
+  }) => {
+    await upload(page, ["sample-3p.pdf"]);
+    await page
+      .getByRole("button", { name: "Fill & sign", exact: true })
+      .click();
+    await page.getByRole("tab", { name: "Sign" }).click();
+
+    // With the sheet open the compact panel stage is the only interactive
+    // one; the main area shows a placeholder instead of a second canvas.
+    const dialog = page.getByRole("dialog");
+    const compactStage = dialog.getByRole("group", {
+      name: "Signature placement preview for page 1",
+    });
+    await expect(compactStage).toBeVisible();
+    await expect(
+      page.getByText("Adjust the placement in the Fill & sign panel."),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "New signature" }).click();
+    await page.getByRole("tab", { name: "Type" }).click();
+    await page.getByLabel("Name for typed signature").fill("Basel");
+    await page.getByRole("button", { name: "Use typed signature" }).click();
+    await expect(
+      dialog.getByRole("button", { name: /Signature 1 on page 1/ }),
+    ).toBeVisible();
+
+    // Closing the sheet hands interaction back to the main workspace stage.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(
+      page.getByRole("group", {
+        name: "Signature placement preview for page 1",
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Signature 1 on page 1/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Adjust the placement in the Fill & sign panel."),
+    ).toHaveCount(0);
   });
 });

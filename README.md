@@ -22,7 +22,7 @@ export history are written to `localStorage`.
 | Convert | PDF → JPG/PNG, images → PDF, PDF → Word (.docx), and Word (.docx) → PDF |
 | Watermark | Text or image stamps with opacity, angle, tiling, page ranges |
 | Page numbers | Custom formats, anchors, starts, skip-first, page ranges |
-| Fill & sign | Fill AcroForm fields, flatten, and stamp drawn/typed signatures |
+| Fill & sign | Fill AcroForm fields, flatten, and place drawn/typed signatures on a large page stage |
 | Background | Automatically remove an image background by color tolerance, refine it with a brush, polygonal lasso, or edge-snapping magnetic lasso (with optional rounded corners), then replace it with transparency, a solid color, or another image |
 
 Also included: encrypted-PDF detection, 5,000-page guard, 100 MB default file
