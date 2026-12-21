@@ -8,11 +8,22 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import type { ToolId } from "@/lib/pdf/types";
 import { useEditorStore } from "@/lib/stores/editor-store";
 import { TOOLS } from "@/lib/tools";
 
 const railItemClass =
   "group flex w-full flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-[10px] font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50";
+
+/**
+ * Tools whose primary surface is the main workspace stage. Picking them on a
+ * phone should not cover that stage with the settings sheet.
+ */
+const STAGE_FIRST_TOOLS: ReadonlySet<ToolId> = new Set<ToolId>([
+  "background",
+  "edit",
+  "scan",
+]);
 
 export function ToolRail() {
   const activeTool = useEditorStore((state) => state.activeTool);
@@ -72,7 +83,7 @@ export function ToolRail() {
               aria-label={tool.name}
               onClick={() => {
                 setTool(tool.id);
-                setInspectorOpen(true);
+                if (!STAGE_FIRST_TOOLS.has(tool.id)) setInspectorOpen(true);
               }}
               className={cn(
                 "flex w-16 shrink-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-[10px] font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",

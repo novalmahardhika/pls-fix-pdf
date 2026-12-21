@@ -33,6 +33,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useActiveHistory } from "@/hooks/use-active-history";
 import { useFileIntake } from "@/hooks/use-file-intake";
 import { pluralize } from "@/lib/format";
 import { exportPdf } from "@/lib/pdf/actions";
@@ -78,10 +79,7 @@ function IconAction({
 export function TopBar() {
   const sources = useDocumentsStore((state) => state.sources);
   const pages = useDocumentsStore((state) => state.pages);
-  const past = useDocumentsStore((state) => state.past);
-  const future = useDocumentsStore((state) => state.future);
-  const undo = useDocumentsStore((state) => state.undo);
-  const redo = useDocumentsStore((state) => state.redo);
+  const { canUndo, canRedo, undo, redo } = useActiveHistory();
   const processing = useProcessingStore((state) => state.active);
   const setInspectorOpen = useEditorStore((state) => state.setInspectorOpen);
   const imageFiles = useIntakeStore((state) => state.files);
@@ -172,13 +170,13 @@ export function TopBar() {
       </Badge>
 
       <div className="ml-auto flex items-center gap-0.5">
-        <IconAction label="Undo" onClick={undo} disabled={past.length === 0}>
+        <IconAction label="Undo" onClick={undo} disabled={!canUndo}>
           <Undo2Icon aria-hidden="true" />
         </IconAction>
         <IconAction
           label="Redo"
           onClick={redo}
-          disabled={future.length === 0}
+          disabled={!canRedo}
         >
           <Redo2Icon aria-hidden="true" />
         </IconAction>

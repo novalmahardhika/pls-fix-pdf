@@ -85,7 +85,8 @@ export function PageGrid() {
   const wordFiles = useIntakeStore((state) => state.wordFiles);
   const openTool = (tool: "convert" | "compress" | "background") => {
     setTool(tool);
-    setInspectorOpen(true);
+    // Background edits on the stage; the sheet is settings only.
+    if (tool !== "background") setInspectorOpen(true);
   };
 
   useEffect(() => {

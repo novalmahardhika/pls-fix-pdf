@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { exportPdf } from "@/lib/pdf/actions";
 import { useDocumentsStore } from "@/lib/stores/documents-store";
 import { useEditorStore } from "@/lib/stores/editor-store";
+import { useActiveHistory } from "./use-active-history";
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -22,6 +23,8 @@ function isSignatureOverlayTarget(target: EventTarget | null): boolean {
 }
 
 export function useWorkspaceShortcuts(): void {
+  const { undo: undoActive, redo: redoActive } = useActiveHistory();
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -36,14 +39,14 @@ export function useWorkspaceShortcuts(): void {
 
       if (mod && event.key.toLowerCase() === "z") {
         event.preventDefault();
-        if (event.shiftKey) documents.redo();
-        else documents.undo();
+        if (event.shiftKey) redoActive();
+        else undoActive();
         return;
       }
 
       if (mod && event.key.toLowerCase() === "y") {
         event.preventDefault();
-        documents.redo();
+        redoActive();
         return;
       }
 
@@ -96,5 +99,5 @@ export function useWorkspaceShortcuts(): void {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [undoActive, redoActive]);
 }

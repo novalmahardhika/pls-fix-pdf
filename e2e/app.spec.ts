@@ -1523,6 +1523,34 @@ test.describe("landing and workspace", () => {
     expect(firstPage).toMatch(/^f$/m);
     expect(firstPage).not.toContain(hexEncoded("Edited invoice"));
   });
+
+  test("undoes and redoes background edits from the top bar", async ({
+    page,
+  }) => {
+    await upload(page, ["background-photo.png"]);
+    await page.getByRole("button", { name: "Background", exact: true }).click();
+
+    const preview = page.getByRole("img", { name: "Background preview" });
+    await expect(preview).toBeVisible();
+    const box = await preview.boundingBox();
+    if (!box) throw new Error("Background preview has no bounding box");
+
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.4, {
+      steps: 6,
+    });
+    await page.mouse.up();
+
+    await page.getByRole("button", { name: "Remove selected" }).click();
+    await expect(page.getByText(/1 applied edit/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(page.getByText("No manual edits yet.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Redo", exact: true }).click();
+    await expect(page.getByText(/1 applied edit/)).toBeVisible();
+  });
 });
 
 test.describe("scan", () => {
@@ -1618,93 +1646,102 @@ test.describe("mobile layout", () => {
     await expectInViewport(compressButton, 320);
   });
 
-  test("edits an image background in the mobile sheet", async ({ page }) => {
+  test("edits an image background on the main stage in the mobile layout", async ({
+    page,
+  }) => {
     await upload(page, ["background-photo.png"]);
     await page.getByRole("button", { name: "Edit image background" }).click();
+
+    // The sheet stays closed; the editable canvas is the main surface.
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(
       page.getByRole("img", { name: "Background preview" }),
     ).toBeVisible();
     await expect.poll(() => previewPixel(page, 0, 0)).toEqual([0, 0, 0, 0]);
 
+    await page.getByRole("button", { name: "Open tool settings" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByRole("img", { name: "Background preview" }),
+    ).toHaveCount(0);
     await page
       .getByRole("group", { name: "Background replacement" })
       .getByRole("button", { name: "Color" })
       .click();
+    await page.keyboard.press("Escape");
     await expect
       .poll(() => previewPixel(page, 0, 0))
       .toEqual([255, 255, 255, 255]);
-    expect(await previewPixel(page, 80, 60)).toEqual([17, 24, 39, 255]);
 
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
-      const dialog = page.getByRole("dialog");
-      await expectInViewport(dialog, width);
+      await page.getByRole("button", { name: "Open tool settings" }).click();
+      const sheet = page.getByRole("dialog");
+      await expectInViewport(sheet, width);
       const download = page.getByRole("button", {
         name: "Download PNG image",
       });
       await download.scrollIntoViewIfNeeded();
       await expect(download).toBeVisible();
       await expectInViewport(download, width);
+      await page.keyboard.press("Escape");
     }
   });
 
-  test("signs with the sheet stage and the main workspace stage", async ({
+  test("places signatures on the main stage with settings in the sheet", async ({
     page,
   }) => {
     await upload(page, ["sample-3p.pdf"]);
     await page
       .getByRole("button", { name: "Fill & sign", exact: true })
       .click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+
+    // Switching to Sign hands the sheet's canvas space back to the main stage.
     await page.getByRole("tab", { name: "Sign" }).click();
-
-    // With the sheet open the compact panel stage is the only interactive
-    // one; the main area shows a placeholder instead of a second canvas.
-    const dialog = page.getByRole("dialog");
-    const compactStage = dialog.getByRole("group", {
-      name: "Signature placement preview for page 1",
-    });
-    await expect(compactStage).toBeVisible();
-    await expect(
-      page.getByText("Adjust the placement in the Fill & sign panel."),
-    ).toBeVisible();
-
-    await page.getByRole("button", { name: "New signature" }).click();
-    await page.getByRole("tab", { name: "Type" }).click();
-    await page.getByLabel("Name for typed signature").fill("Basel");
-    await page.getByRole("button", { name: "Use typed signature" }).click();
-    await expect(
-      dialog.getByRole("button", { name: /Signature 1 on page 1/ }),
-    ).toBeVisible();
-
-    // Closing the sheet hands interaction back to the main workspace stage.
-    await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(
       page.getByRole("group", {
         name: "Signature placement preview for page 1",
       }),
     ).toBeVisible();
+
+    // Creating a signature stays in the settings sheet.
+    await page.getByRole("button", { name: "Open tool settings" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "New signature" }).click();
+    await page.getByRole("tab", { name: "Type" }).click();
+    await page.getByLabel("Name for typed signature").fill("Basel");
+    await page.getByRole("button", { name: "Use typed signature" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
     await expect(
       page.getByRole("button", { name: /Signature 1 on page 1/ }),
     ).toBeVisible();
-    await expect(
-      page.getByText("Adjust the placement in the Fill & sign panel."),
-    ).toHaveCount(0);
   });
 
-  test("edits text in the mobile sheet", async ({ page }) => {
+  test("edits text on the main stage with the sheet for formatting", async ({
+    page,
+  }) => {
     await upload(page, ["sample-3p.pdf"]);
     await page.getByRole("button", { name: "Edit", exact: true }).click();
 
-    const dialog = page.getByRole("dialog");
-    await expect(dialog).toBeVisible();
+    // Edit is stage-first now: picking it no longer opens the sheet.
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(
-      page.getByText("Edit text in the Edit panel."),
+      page.getByRole("group", { name: "Edit preview for page 1" }),
     ).toBeVisible();
 
-    await dialog
-      .getByRole("button", { name: "Sample page 1", exact: true })
+    await page
+      .getByRole("button", { name: "Edit text on page: Sample page 1" })
       .click();
+
+    await page.getByRole("button", { name: "Open tool settings" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
     await dialog.getByLabel("Text", { exact: true }).fill("Mobile edit");
     await dialog.getByRole("button", { name: "Apply text" }).click();
     await expect(dialog.getByText("1 pending edit")).toBeVisible();
@@ -1716,8 +1753,7 @@ test.describe("mobile layout", () => {
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Open tool settings" }).click();
-    const reopened = page.getByRole("dialog");
-    await expect(reopened).toBeVisible();
+    await expect(page.getByRole("dialog")).toBeVisible();
     const { document } = await readDownloadedPdf(page, "Apply edits");
     expect(pageContent(document, 0)).toContain(hexEncoded("Mobile edit"));
   });

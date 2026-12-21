@@ -18,7 +18,6 @@ import {
 } from "@/hooks/use-background-source";
 import { useElementSize } from "@/hooks/use-element-size";
 import { useFileIntake } from "@/hooks/use-file-intake";
-import { useMediaQuery } from "@/hooks/use-media-query";
 import { pluralize } from "@/lib/format";
 import { useBackgroundStore } from "@/lib/stores/background-store";
 import { useDocumentsStore } from "@/lib/stores/documents-store";
@@ -46,8 +45,6 @@ export function BackgroundStage() {
   const editCount = useBackgroundStore((state) => state.edits.length);
   const pages = useDocumentsStore((state) => state.pages.length);
   const setTool = useEditorStore((state) => state.setTool);
-  const isDesktop = useMediaQuery("(min-width: 1024px)");
-  const inspectorOpen = useEditorStore((state) => state.inspectorOpen);
   const { addFiles } = useFileIntake();
   const [viewportRef, viewportSize] = useElementSize<HTMLDivElement>();
   const [zoomState, setZoomState] = useState<{
@@ -60,8 +57,6 @@ export function BackgroundStage() {
     if (!source) return;
     setZoomState({ file: source.file, value: clampZoom(value) });
   };
-
-  const showStageCanvas = isDesktop || !inspectorOpen;
 
   const naturalWidth = source?.preview.width ?? 1;
   const naturalHeight = source?.preview.height ?? 1;
@@ -255,31 +250,19 @@ export function BackgroundStage() {
         className="min-h-0 flex-1 overflow-auto bg-muted/20"
       >
         {viewportSize.width > 0 && viewportSize.height > 0 ? (
-          showStageCanvas ? (
-            <div
-              className="flex items-center justify-center p-6"
-              style={{
-                minWidth: containerWidth,
-                minHeight: containerHeight,
-              }}
-            >
-              <BackgroundLiveCanvas
-                variant="stage"
-                frameWidth={displayWidth}
-                frameHeight={displayHeight}
-              />
-            </div>
-          ) : (
-            <div
-              className="grid place-items-center p-6 text-center text-xs text-muted-foreground"
-              style={{
-                minWidth: viewportSize.width,
-                minHeight: viewportSize.height,
-              }}
-            >
-              Adjust the selection in the Background panel.
-            </div>
-          )
+          <div
+            className="flex items-center justify-center p-6"
+            style={{
+              minWidth: containerWidth,
+              minHeight: containerHeight,
+            }}
+          >
+            <BackgroundLiveCanvas
+              variant="stage"
+              frameWidth={displayWidth}
+              frameHeight={displayHeight}
+            />
+          </div>
         ) : null}
       </div>
     </div>

@@ -260,3 +260,71 @@ describe("useBackgroundStore manual selection", () => {
     expect(store().source).toBeNull();
   });
 });
+
+describe("useBackgroundStore history", () => {
+  it("undoes and redoes tracked selection changes", () => {
+    const store = () => useBackgroundStore.getState();
+    store().setSelectionTool("lasso");
+    store().addPolygonPoint({ x: 0.1, y: 0.1 });
+    store().addPolygonPoint({ x: 0.9, y: 0.1 });
+    expect(store().draftPolygon).toHaveLength(2);
+
+    store().undo();
+    expect(store().draftPolygon).toHaveLength(1);
+    expect(store().redoStack).toHaveLength(1);
+
+    store().redo();
+    expect(store().draftPolygon).toHaveLength(2);
+    expect(store().redoStack).toHaveLength(0);
+  });
+
+  it("treats an extended brush stroke as one undo step", () => {
+    const store = () => useBackgroundStore.getState();
+    store().beginStroke({ x: 0.5, y: 0.5 });
+    store().extendStroke({ x: 0.6, y: 0.5 });
+    store().extendStroke({ x: 0.7, y: 0.5 });
+    expect(store().pendingSelections[0]?.points).toHaveLength(3);
+
+    store().undo();
+    expect(store().pendingSelections).toHaveLength(0);
+    expect(store().redoStack).toHaveLength(1);
+  });
+
+  it("restores applied edits and clears redo on a new change", () => {
+    const store = () => useBackgroundStore.getState();
+    store().setSelectionTool("lasso");
+    store().addPolygonPoint({ x: 0.1, y: 0.1 });
+    store().addPolygonPoint({ x: 0.9, y: 0.1 });
+    store().addPolygonPoint({ x: 0.9, y: 0.9 });
+    store().closePolygon();
+    store().applySelection("remove");
+    expect(store().edits).toHaveLength(1);
+
+    store().undo();
+    expect(store().edits).toHaveLength(0);
+    expect(store().redoStack).toHaveLength(1);
+
+    store().redo();
+    expect(store().edits).toHaveLength(1);
+
+    store().undo();
+    expect(store().redoStack).toHaveLength(1);
+    store().addPolygonPoint({ x: 0.3, y: 0.3 });
+    expect(store().redoStack).toHaveLength(0);
+  });
+
+  it("clears history when the source changes", () => {
+    const store = () => useBackgroundStore.getState();
+    const image = pixel();
+    store().beginStroke({ x: 0.5, y: 0.5 });
+    store().undo();
+    expect(store().redoStack).toHaveLength(1);
+
+    store().setSource({
+      file: new File(["image"], "photo.png", { type: "image/png" }),
+      image,
+      preview: image,
+    });
+    expect(store().redoStack).toHaveLength(0);
+  });
+});

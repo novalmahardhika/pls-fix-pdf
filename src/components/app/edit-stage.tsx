@@ -177,15 +177,12 @@ export function EditStage() {
   const setTool = useEditorStore((state) => state.setTool);
   const setInspectorOpen = useEditorStore((state) => state.setInspectorOpen);
   const isDesktop = useMediaQuery("(min-width: 1024px)");
-  const inspectorOpen = useEditorStore((state) => state.inspectorOpen);
   const [viewportRef, viewportSize] = useElementSize<HTMLDivElement>();
   const pageRef = useRef<HTMLDivElement>(null);
 
-  const showStage = isDesktop || !inspectorOpen;
-
   useEffect(() => {
-    if (placing && showStage) pageRef.current?.focus();
-  }, [placing, showStage]);
+    if (placing) pageRef.current?.focus();
+  }, [placing]);
 
   useEffect(() => {
     if (!placing) return;
@@ -355,8 +352,7 @@ export function EditStage() {
         className="min-h-0 flex-1 overflow-auto bg-muted/20"
       >
         {viewportSize.width > 0 && viewportSize.height > 0 ? (
-          showStage ? (
-            error ? (
+          error ? (
               <div
                 role="alert"
                 className="grid place-items-center p-6 text-center text-xs text-destructive"
@@ -472,17 +468,6 @@ export function EditStage() {
                 </div>
               </div>
             )
-          ) : (
-            <div
-              className="grid place-items-center p-6 text-center text-xs text-muted-foreground"
-              style={{
-                minWidth: viewportSize.width,
-                minHeight: viewportSize.height,
-              }}
-            >
-              Edit text in the Edit panel.
-            </div>
-          )
         ) : null}
       </div>
     </div>
