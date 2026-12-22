@@ -35,9 +35,10 @@ stores and returns to the landing screen.
 ```text
 Workspace
   TopBar        file summary, undo/redo, add files, activity, theme, export
+                (activity and theme collapse into a More menu on phones)
   ToolRail      active tool + status + privacy
   Main area     PageGrid by default; BackgroundStage for image backgrounds,
-                EditStage for Edit, and SigningStage for Fill & sign → Sign
+                EditStage for Edit, ScanStage for Scan, and SigningStage for Fill & sign → Sign
                 when pages exist
   Inspector     desktop aside / mobile sheet with the active tool panel
   ProcessingOverlay   progress + cancel
@@ -45,9 +46,10 @@ Workspace
 
 - The main area routes on `activeTool` (plus `fillSignTab` for Fill & sign) in
   `workspace.tsx`. Background, Edit, Scan, and Signing stages fit their preview
-  to the viewport; the panel mirrors a compact canvas only while the mobile
-  sheet is open (Edit instead lists the page's text lines in the panel), so
-  only one interactive surface is active per breakpoint.
+  to the viewport. Stage-first tools keep the sheet closed when picked on a
+  phone; the sheet is settings only and opens on demand. Scan adds a compact
+  thumbnail strip under the stage on phones, and canvas handles keep 40px
+  invisible touch targets around their small visual dots.
 
 - `src/components/app/inspector.tsx` renders `InspectorAside` on large screens
   and `InspectorSheet` on small screens; only one is mounted per breakpoint via
@@ -85,6 +87,7 @@ Dropzone / FilePickButton
 | Source docs + page order/history | `useDocumentsStore` | No |
 | Active tool, selection, zoom, view mode, inspector, Fill & sign tab | `useEditorStore` | No |
 | Image intake queue | `useIntakeStore` | No |
+| Image background selection, edits, undo/redo | `useBackgroundStore` | No |
 | Session signatures | `useSignaturesStore` | No |
 | Session signature placements + selected signature/placement | `useSigningStore` | No |
 | Session pending text edits + selection/placement mode | `useEditStore` | No |
@@ -113,7 +116,9 @@ timestamp.
 ## Keyboard and responsive behavior
 
 - `useWorkspaceShortcuts` handles Ctrl/Cmd+Z, Shift+Z, Y, A, E, Escape, Delete,
-  R/Shift+R, and +/−; it ignores editable targets.
+  R/Shift+R, and +/-; it ignores editable targets. Undo/redo follows the active
+  tool: Background edits use `useBackgroundStore`, everything else uses the PDF
+  page history.
 - Desktop is a three-column layout (`lg:flex-row`). Below `lg`, the rail and
   grid stack and the inspector becomes a sheet.
 - The landing page is desktop-first but collapses to one column on mobile.

@@ -58,7 +58,7 @@ export function InspectorSheet() {
           </SheetTitle>
           <SheetDescription>{tool.tagline}</SheetDescription>
         </SheetHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <ToolPanel close={() => setOpen(false)} />
         </div>
       </SheetContent>

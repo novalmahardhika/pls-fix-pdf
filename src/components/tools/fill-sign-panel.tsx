@@ -30,7 +30,6 @@ import {
 } from "@/components/app/controls";
 import { BaseNameField, PageCountHint } from "./shared";
 import { SignatureDialog } from "./signature-dialog";
-import { SignatureStage } from "./signature-stage";
 import { useBaseName } from "@/hooks/use-base-name";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useSigningPage } from "@/hooks/use-signing-page";
@@ -351,7 +350,6 @@ function SignatureTab({ close }: { close?: () => void }) {
     pageSize,
     signatures,
     selectedSignature,
-    selectedPlacementId,
     pagePlacements,
     selectedPlacement,
     selectedPlacementSignature,
@@ -359,19 +357,13 @@ function SignatureTab({ close }: { close?: () => void }) {
     placeSignature,
     goToPage,
     selectSignature,
-    selectPlacement,
     updatePlacement,
     removePlacement,
   } = useSigningPage();
   const removeSignature = useSignaturesStore((state) => state.removeSignature);
   const processing = useProcessingStore((state) => state.active);
-  const isDesktop = useMediaQuery("(min-width: 1024px)");
-  const inspectorOpen = useEditorStore((state) => state.inspectorOpen);
   const [baseName, setBaseName] = useBaseName();
 
-  // The main workspace stage owns the large preview on desktop; the panel
-  // only mirrors it while the mobile sheet is open.
-  const showCompactStage = !isDesktop && inspectorOpen;
   const activeSignatureId = selectedSignature?.id ?? "";
   const selected = selectedSignature;
 
@@ -527,22 +519,10 @@ function SignatureTab({ close }: { close?: () => void }) {
           </Button>
         </div>
 
-        {currentPage && showCompactStage ? (
-          <SignatureStage
-            page={currentPage}
-            pageNumber={pageIndex + 1}
-            pageSize={pageSize}
-            placements={pagePlacements}
-            signatures={signatures}
-            selectedPlacementId={selectedPlacementId}
-            selectedSignature={selected}
-            onSelectPlacement={selectPlacement}
-            onUpdatePlacement={updatePlacement}
-            onRemovePlacement={removePlacement}
-            onAddPlacementAt={(center) => {
-              if (selected) placeSignature(selected, center);
-            }}
-          />
+        {currentPage ? (
+          <PageCountHint>
+            Adjust signature placements on the page in the main workspace.
+          </PageCountHint>
         ) : null}
 
         {selectedPlacement ? (
@@ -631,11 +611,18 @@ function SignatureTab({ close }: { close?: () => void }) {
 export function FillSignPanel({ close }: { close?: () => void }) {
   const tab = useEditorStore((state) => state.fillSignTab);
   const setTab = useEditorStore((state) => state.setFillSignTab);
+  const setInspectorOpen = useEditorStore((state) => state.setInspectorOpen);
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
 
   return (
     <Tabs
       value={tab}
-      onValueChange={(value) => setTab(value === "sign" ? "sign" : "form")}
+      onValueChange={(value) => {
+        const next = value === "sign" ? "sign" : "form";
+        setTab(next);
+        // Signing happens on the main stage; get the sheet out of its way.
+        if (next === "sign" && !isDesktop) setInspectorOpen(false);
+      }}
     >
       <TabsList className="w-full">
         <TabsTrigger value="form">

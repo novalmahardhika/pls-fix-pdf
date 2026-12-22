@@ -9,10 +9,8 @@ import {
 import { SignatureStage } from "@/components/tools/signature-stage";
 import { Button } from "@/components/ui/button";
 import { useElementSize } from "@/hooks/use-element-size";
-import { useMediaQuery } from "@/hooks/use-media-query";
 import { useSigningPage } from "@/hooks/use-signing-page";
 import { pluralize } from "@/lib/format";
-import { useEditorStore } from "@/lib/stores/editor-store";
 
 const STAGE_PADDING = 24;
 
@@ -37,11 +35,7 @@ export function SigningStage() {
     updatePlacement,
     removePlacement,
   } = useSigningPage();
-  const isDesktop = useMediaQuery("(min-width: 1024px)");
-  const inspectorOpen = useEditorStore((state) => state.inspectorOpen);
   const [viewportRef, viewportSize] = useElementSize<HTMLDivElement>();
-
-  const showStage = isDesktop || !inspectorOpen;
 
   if (!currentPage) return null;
 
@@ -96,7 +90,8 @@ export function SigningStage() {
         >
           <Button
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
+            className="size-9 sm:size-7"
             aria-label="Previous page"
             disabled={!previousPage}
             onClick={() => previousPage && goToPage(previousPage.id)}
@@ -108,7 +103,8 @@ export function SigningStage() {
           </span>
           <Button
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
+            className="size-9 sm:size-7"
             aria-label="Next page"
             disabled={!nextPage}
             onClick={() => nextPage && goToPage(nextPage.id)}
@@ -123,51 +119,39 @@ export function SigningStage() {
         className="min-h-0 flex-1 overflow-auto bg-muted/20"
       >
         {viewportSize.width > 0 && viewportSize.height > 0 && pageSize ? (
-          showStage ? (
-            <div
-              className="flex items-center justify-center p-6"
-              style={{
-                minWidth: containerWidth,
-                minHeight: containerHeight,
-              }}
-            >
-              <div className="flex flex-col gap-2">
-                <SignatureStage
-                  variant="stage"
-                  width={displayWidth}
-                  height={displayHeight}
-                  page={currentPage}
-                  pageNumber={pageIndex + 1}
-                  pageSize={pageSize}
-                  placements={pagePlacements}
-                  signatures={signatures}
-                  selectedPlacementId={selectedPlacementId}
-                  selectedSignature={selectedSignature}
-                  onSelectPlacement={selectPlacement}
-                  onUpdatePlacement={updatePlacement}
-                  onRemovePlacement={removePlacement}
-                  onAddPlacementAt={(center) => {
-                    if (selectedSignature) placeSignature(selectedSignature, center);
-                  }}
-                />
-                <p className="text-center text-[11px] leading-relaxed text-muted-foreground">
-                  {selectedSignature
-                    ? "Drag to move, resize with the corner handle, or click the page to place another."
-                    : "Create a signature in the panel to place it on this page."}
-                </p>
-              </div>
+          <div
+            className="flex items-center justify-center p-6"
+            style={{
+              minWidth: containerWidth,
+              minHeight: containerHeight,
+            }}
+          >
+            <div className="flex flex-col gap-2">
+              <SignatureStage
+                variant="stage"
+                width={displayWidth}
+                height={displayHeight}
+                page={currentPage}
+                pageNumber={pageIndex + 1}
+                pageSize={pageSize}
+                placements={pagePlacements}
+                signatures={signatures}
+                selectedPlacementId={selectedPlacementId}
+                selectedSignature={selectedSignature}
+                onSelectPlacement={selectPlacement}
+                onUpdatePlacement={updatePlacement}
+                onRemovePlacement={removePlacement}
+                onAddPlacementAt={(center) => {
+                  if (selectedSignature) placeSignature(selectedSignature, center);
+                }}
+              />
+              <p className="text-center text-[11px] leading-relaxed text-muted-foreground">
+                {selectedSignature
+                  ? "Drag to move, resize with the corner handle, or click the page to place another."
+                  : "Create a signature in the panel to place it on this page."}
+              </p>
             </div>
-          ) : (
-            <div
-              className="grid place-items-center p-6 text-center text-xs text-muted-foreground"
-              style={{
-                minWidth: viewportSize.width,
-                minHeight: viewportSize.height,
-              }}
-            >
-              Adjust the placement in the Fill &amp; sign panel.
-            </div>
-          )
+          </div>
         ) : null}
       </div>
     </div>

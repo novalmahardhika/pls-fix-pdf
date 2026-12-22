@@ -28,15 +28,11 @@ import {
   Segmented,
   ToggleField,
 } from "@/components/app/controls";
-import { BackgroundLiveCanvas } from "@/components/tools/background-preview";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 import {
   useBackgroundSourceState,
 } from "@/hooks/use-background-source";
-import { useElementSize } from "@/hooks/use-element-size";
 import { useFileIntake } from "@/hooks/use-file-intake";
-import { useMediaQuery } from "@/hooks/use-media-query";
 import { toAppError } from "@/lib/errors";
 import { assertImageFile } from "@/lib/files";
 import { formatBytes, pluralize, sanitizeFileName } from "@/lib/format";
@@ -56,13 +52,11 @@ import {
   type BackgroundBrushMode,
   type BackgroundSelectionTool,
 } from "@/lib/stores/background-store";
-import { useEditorStore } from "@/lib/stores/editor-store";
 import { useIntakeStore } from "@/lib/stores/intake-store";
 import { useProcessingStore } from "@/lib/stores/processing-store";
 import { BaseNameField, PageCountHint } from "./shared";
 
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp";
-const COMPACT_PREVIEW_MAX_HEIGHT = 240;
 
 const FORMAT_LABEL: Record<OutputImageFormat, string> = {
   png: "PNG",
@@ -95,33 +89,7 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
   } = useBackgroundSourceState();
   const background = useBackgroundStore();
   const inputRef = useRef<HTMLInputElement>(null);
-  const isDesktop = useMediaQuery("(min-width: 1024px)");
-  const inspectorOpen = useEditorStore((state) => state.inspectorOpen);
   const [dragging, setDragging] = useState(false);
-  const [previewBoxRef, previewBoxSize] = useElementSize<HTMLDivElement>();
-
-  const showCompactPreview = !isDesktop && inspectorOpen;
-  const compactNaturalWidth = sourceLoaded?.preview.width ?? 1;
-  const compactNaturalHeight = sourceLoaded?.preview.height ?? 1;
-  const compactScale =
-    previewBoxSize.width > 0
-      ? Math.min(
-          previewBoxSize.width / compactNaturalWidth,
-          COMPACT_PREVIEW_MAX_HEIGHT / compactNaturalHeight,
-        )
-      : 0;
-  const compactWidth = Math.max(
-    1,
-    Math.round(compactNaturalWidth * compactScale),
-  );
-  const compactHeight = Math.max(
-    1,
-    Math.round(compactNaturalHeight * compactScale),
-  );
-  const showCompactCanvas =
-    showCompactPreview &&
-    sourceLoaded !== null &&
-    previewBoxSize.width > 0;
 
   const defaultBaseName = activeFile
     ? `${sanitizeFileName(activeFile.name.replace(/\.[^.]+$/, ""))}-background`
@@ -337,26 +305,6 @@ export function BackgroundPanel({ close }: { close?: () => void }) {
               >
                 {sourceError}
               </p>
-            ) : null}
-
-            {showCompactPreview ? (
-              <div
-                ref={previewBoxRef}
-                className="grid min-h-[180px] place-items-center overflow-hidden rounded-xl border bg-checkerboard p-3"
-              >
-                {showCompactCanvas ? (
-                  <BackgroundLiveCanvas
-                    variant="compact"
-                    frameWidth={compactWidth}
-                    frameHeight={compactHeight}
-                  />
-                ) : loadingSource ? (
-                  <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                    <Spinner className="size-5" aria-hidden="true" />
-                    <span className="text-[11px]">Reading image…</span>
-                  </div>
-                ) : null}
-              </div>
             ) : null}
           </div>
         )}

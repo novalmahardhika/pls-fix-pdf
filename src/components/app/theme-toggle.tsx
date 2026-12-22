@@ -21,13 +21,38 @@ const OPTIONS = [
 
 const subscribe = () => () => undefined;
 
-export function ThemeToggle() {
-  const { theme, setTheme, resolvedTheme } = useTheme();
-  const mounted = useSyncExternalStore(
+function useMounted() {
+  return useSyncExternalStore(
     subscribe,
     () => true,
     () => false,
   );
+}
+
+/** Theme choices reused by the desktop toggle and the compact mobile menu. */
+export function ThemeMenuItems() {
+  const { theme, setTheme } = useTheme();
+  const mounted = useMounted();
+
+  return (
+    <>
+      {OPTIONS.map((option) => (
+        <DropdownMenuItem
+          key={option.value}
+          onClick={() => setTheme(option.value)}
+          className={cn(mounted && theme === option.value && "bg-muted")}
+        >
+          <option.icon aria-hidden="true" />
+          {option.label}
+        </DropdownMenuItem>
+      ))}
+    </>
+  );
+}
+
+export function ThemeToggle() {
+  const { resolvedTheme } = useTheme();
+  const mounted = useMounted();
 
   const Icon =
     !mounted || resolvedTheme === "dark" ? MoonIcon : SunIcon;
@@ -42,16 +67,7 @@ export function ThemeToggle() {
         <Icon aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-36">
-        {OPTIONS.map((option) => (
-          <DropdownMenuItem
-            key={option.value}
-            onClick={() => setTheme(option.value)}
-            className={cn(mounted && theme === option.value && "bg-muted")}
-          >
-            <option.icon aria-hidden="true" />
-            {option.label}
-          </DropdownMenuItem>
-        ))}
+        <ThemeMenuItems />
       </DropdownMenuContent>
     </DropdownMenu>
   );
