@@ -1,9 +1,11 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ArrowDownToLineIcon,
+  HistoryIcon,
   LockIcon,
+  MoreHorizontalIcon,
   PlusIcon,
   Redo2Icon,
   Settings2Icon,
@@ -14,7 +16,7 @@ import { toast } from "sonner";
 import { LogoMark } from "@/components/brand/logo";
 import { ActivitySheet } from "@/components/app/activity-sheet";
 import { FilePickButton } from "@/components/app/file-pick-button";
-import { ThemeToggle } from "@/components/app/theme-toggle";
+import { ThemeMenuItems, ThemeToggle } from "@/components/app/theme-toggle";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,6 +30,15 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Tooltip,
   TooltipContent,
@@ -49,11 +60,13 @@ function IconAction({
   label,
   onClick,
   disabled,
+  className,
   children,
 }: {
   label: string;
   onClick: () => void;
   disabled?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   return (
@@ -66,6 +79,7 @@ function IconAction({
             aria-label={label}
             onClick={onClick}
             disabled={disabled}
+            className={className}
           />
         }
       >
@@ -86,6 +100,7 @@ export function TopBar() {
   const wordFiles = useIntakeStore((state) => state.wordFiles);
   const scanPages = useScanStore((state) => state.pages.length);
   const { addFiles } = useFileIntake();
+  const [activityOpen, setActivityOpen] = useState(false);
 
   const first = sources[0];
   const extra = sources.length - 1;
@@ -120,7 +135,7 @@ export function TopBar() {
   };
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-2 backdrop-blur sm:px-3">
+    <header className="flex h-14 shrink-0 items-center gap-1.5 border-b bg-background/90 px-2 backdrop-blur sm:gap-2 sm:px-3">
       <AlertDialog>
         <AlertDialogTrigger
           render={
@@ -170,13 +185,19 @@ export function TopBar() {
       </Badge>
 
       <div className="ml-auto flex items-center gap-0.5">
-        <IconAction label="Undo" onClick={undo} disabled={!canUndo}>
+        <IconAction
+          label="Undo"
+          onClick={undo}
+          disabled={!canUndo}
+          className="size-9 sm:size-8"
+        >
           <Undo2Icon aria-hidden="true" />
         </IconAction>
         <IconAction
           label="Redo"
           onClick={redo}
           disabled={!canRedo}
+          className="size-9 sm:size-8"
         >
           <Redo2Icon aria-hidden="true" />
         </IconAction>
@@ -184,6 +205,7 @@ export function TopBar() {
         <FilePickButton
           variant="outline"
           size="sm"
+          className="size-9 px-0 sm:h-7 sm:w-auto sm:px-2.5"
           accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           multiple
           onFiles={addFiles}
@@ -193,12 +215,39 @@ export function TopBar() {
           <PlusIcon aria-hidden="true" />
           <span className="hidden sm:inline">Add files</span>
         </FilePickButton>
-        <ActivitySheet />
-        <ThemeToggle />
+        <div className="hidden items-center sm:flex">
+          <ActivitySheet />
+          <ThemeToggle />
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-9 sm:hidden"
+                aria-label="More actions"
+              />
+            }
+          >
+            <MoreHorizontalIcon aria-hidden="true" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-44">
+            <DropdownMenuItem onClick={() => setActivityOpen(true)}>
+              <HistoryIcon aria-hidden="true" />
+              Recent activity
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Theme</DropdownMenuLabel>
+              <ThemeMenuItems />
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button
           variant="ghost"
           size="icon"
-          className="lg:hidden"
+          className="size-9 sm:size-8 lg:hidden"
           aria-label="Open tool settings"
           onClick={() => setInspectorOpen(true)}
         >
@@ -206,7 +255,7 @@ export function TopBar() {
         </Button>
         <Button
           size="sm"
-          className="ml-1"
+          className="ml-1 h-9 sm:h-7"
           disabled={pages.length === 0 || processing}
           onClick={() => void exportPdf()}
         >
@@ -215,6 +264,11 @@ export function TopBar() {
           <span className="sm:hidden">PDF</span>
         </Button>
       </div>
+      <ActivitySheet
+        open={activityOpen}
+        onOpenChange={setActivityOpen}
+        hideTrigger
+      />
     </header>
   );
 }

@@ -325,7 +325,8 @@ export function EditStage() {
         >
           <Button
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
+            className="size-9 sm:size-7"
             aria-label="Previous page"
             disabled={!previousPage}
             onClick={() => previousPage && goToPage(previousPage.id)}
@@ -337,7 +338,8 @@ export function EditStage() {
           </span>
           <Button
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
+            className="size-9 sm:size-7"
             aria-label="Next page"
             disabled={!nextPage}
             onClick={() => nextPage && goToPage(nextPage.id)}
@@ -432,14 +434,14 @@ export function EditStage() {
                             selectLine(currentPage.id, line.id);
                           }}
                           className={cn(
-                            "absolute cursor-text rounded-[3px] border border-transparent bg-transparent outline-none transition-colors hover:border-brand/70 hover:bg-brand/10 focus-visible:ring-2 focus-visible:ring-ring",
+                            "absolute cursor-text rounded-[3px] border border-transparent bg-transparent outline-none transition-colors after:absolute after:-inset-1.5 after:content-[''] hover:border-brand/70 hover:bg-brand/10 focus-visible:ring-2 focus-visible:ring-ring",
                             selected &&
                               "border-brand bg-brand/15 ring-2 ring-brand/50",
                           )}
                           style={{
                             ...boxStyle(box),
-                            minWidth: 8,
-                            minHeight: 8,
+                            minWidth: 12,
+                            minHeight: 12,
                           }}
                         />
                       );
@@ -463,7 +465,7 @@ export function EditStage() {
                   <p className="text-center text-[11px] leading-relaxed text-muted-foreground">
                     {placing
                       ? "Click the page where the new text should start. Press Escape to cancel."
-                      : "Click a text line to edit it, or use Add text in the panel."}
+                      : "Click a text line to edit it, or use Add text in tool settings."}
                   </p>
                 </div>
               </div>

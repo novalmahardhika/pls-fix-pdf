@@ -25,12 +25,13 @@ import { pluralize } from "@/lib/format";
 import {
   FULL_CROP,
   PREVIEW_SCAN_SIDE,
+  THUMB_SCAN_SIDE,
   adjustCrop,
   rotatedSize,
   type CropHandle,
   type ScanCrop,
 } from "@/lib/scan/scan-image";
-import { useScanStore } from "@/lib/stores/scan-store";
+import { useScanStore, type ScanPage } from "@/lib/stores/scan-store";
 
 const STAGE_PADDING = 24;
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp";
@@ -48,6 +49,25 @@ interface DragState {
   startX: number;
   startY: number;
   startCrop: ScanCrop;
+}
+
+function ScanStripThumb({ page }: { page: ScanPage }) {
+  const url = useScanPreview(
+    {
+      file: page.file,
+      rotation: page.rotation,
+      filter: page.filter,
+      crop: page.crop,
+    },
+    THUMB_SCAN_SIDE,
+  );
+  if (!url) {
+    return <Spinner className="size-3.5 text-muted-foreground" />;
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={url} alt="" className="size-full object-cover" />
+  );
 }
 
 export function ScanStage() {
@@ -174,7 +194,8 @@ export function ScanStage() {
           >
             <Button
               variant="ghost"
-              size="icon-xs"
+              size="icon-sm"
+              className="size-9 sm:size-7"
               aria-label="Previous scan page"
               disabled={!previousPage}
               onClick={() => previousPage && setActivePage(previousPage.id)}
@@ -186,7 +207,8 @@ export function ScanStage() {
             </span>
             <Button
               variant="ghost"
-              size="icon-xs"
+              size="icon-sm"
+              className="size-9 sm:size-7"
               aria-label="Next scan page"
               disabled={!nextPage}
               onClick={() => nextPage && setActivePage(nextPage.id)}
@@ -260,10 +282,12 @@ export function ScanStage() {
                       onPointerUp={endDrag}
                       onPointerCancel={endDrag}
                       className={cn(
-                        "absolute size-3.5 rounded-full border-2 border-brand bg-background",
+                        "absolute grid size-10 -translate-x-1/2 -translate-y-1/2 touch-none place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         HANDLE_CLASS[handle],
                       )}
-                    />
+                    >
+                      <span className="size-3.5 rounded-full border-2 border-brand bg-background" />
+                    </span>
                   ))}
                 </div>
               </div>
@@ -326,6 +350,46 @@ export function ScanStage() {
           </div>
         </div>
       )}
+
+      {pages.length > 0 ? (
+        <div className="flex items-center gap-2 border-t bg-background/95 px-2 py-2 lg:hidden">
+          <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
+            {pages.map((item, itemIndex) => {
+              const active = item.id === page?.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  aria-label={`Show scan page ${itemIndex + 1}`}
+                  onClick={() => setActivePage(item.id)}
+                  className={cn(
+                    "relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-lg border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    active && "border-brand ring-2 ring-brand/40",
+                  )}
+                >
+                  <ScanStripThumb page={item} />
+                  <span className="absolute right-0.5 bottom-0.5 grid min-w-4 place-items-center rounded bg-background/90 px-1 text-[9px] leading-4 font-medium text-foreground shadow-sm">
+                    {itemIndex + 1}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <FilePickButton
+            variant="outline"
+            size="icon"
+            className="size-10 shrink-0"
+            accept={IMAGE_ACCEPT}
+            multiple
+            inputLabel="Choose more scan photos"
+            onFiles={(files) => void addFiles(files)}
+            aria-label="Add more scan photos"
+          >
+            <PlusIcon aria-hidden="true" />
+          </FilePickButton>
+        </div>
+      ) : null}
 
       <ScanCameraDialog />
     </div>

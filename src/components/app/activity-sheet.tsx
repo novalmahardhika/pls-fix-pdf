@@ -55,14 +55,31 @@ function StorageMeter({ usage }: { usage: StorageUsage }) {
   );
 }
 
-export function ActivitySheet() {
+interface ActivitySheetProps {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
+}
+
+export function ActivitySheet({
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
+}: ActivitySheetProps = {}) {
   const entries = useActivityStore((state) => state.entries);
   const clear = useActivityStore((state) => state.clear);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const [usage, setUsage] = useState<StorageUsage>({
     bytes: 0,
     limit: 1,
     percent: 0,
   });
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    if (next) setUsage(readStorageUsage());
+    onOpenChange?.(next);
+    if (controlledOpen === undefined) setUncontrolledOpen(next);
+  };
 
   useEffect(() => {
     const update = () => setUsage(readStorageUsage());
@@ -72,20 +89,22 @@ export function ActivitySheet() {
   }, [entries]);
 
   return (
-    <Sheet onOpenChange={(open) => open && setUsage(readStorageUsage())}>
-      <SheetTrigger
-        render={
-          <Button variant="ghost" size="sm" aria-label="Open recent activity" />
-        }
-      >
-        <HistoryIcon aria-hidden="true" />
-        <span className="hidden sm:inline">Activity</span>
-        {entries.length > 0 ? (
-          <Badge variant="secondary" className="ml-0.5 h-4 px-1 text-[10px]">
-            {entries.length}
-          </Badge>
-        ) : null}
-      </SheetTrigger>
+    <Sheet open={open} onOpenChange={setOpen}>
+      {!hideTrigger ? (
+        <SheetTrigger
+          render={
+            <Button variant="ghost" size="sm" aria-label="Open recent activity" />
+          }
+        >
+          <HistoryIcon aria-hidden="true" />
+          <span className="hidden sm:inline">Activity</span>
+          {entries.length > 0 ? (
+            <Badge variant="secondary" className="ml-0.5 h-4 px-1 text-[10px]">
+              {entries.length}
+            </Badge>
+          ) : null}
+        </SheetTrigger>
+      ) : null}
       <SheetContent className="w-full gap-0 p-0 sm:max-w-md">
         <SheetHeader className="border-b">
           <SheetTitle className="flex items-center gap-2">
@@ -135,7 +154,7 @@ export function ActivitySheet() {
           )}
         </div>
 
-        <div className="flex flex-col gap-3 border-t p-4">
+        <div className="flex flex-col gap-3 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <StorageMeter usage={usage} />
           <AlertDialog>
             <AlertDialogTrigger

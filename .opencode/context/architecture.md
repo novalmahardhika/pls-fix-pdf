@@ -35,9 +35,10 @@ stores and returns to the landing screen.
 ```text
 Workspace
   TopBar        file summary, undo/redo, add files, activity, theme, export
+                (activity and theme collapse into a More menu on phones)
   ToolRail      active tool + status + privacy
   Main area     PageGrid by default; BackgroundStage for image backgrounds,
-                EditStage for Edit, and SigningStage for Fill & sign → Sign
+                EditStage for Edit, ScanStage for Scan, and SigningStage for Fill & sign → Sign
                 when pages exist
   Inspector     desktop aside / mobile sheet with the active tool panel
   ProcessingOverlay   progress + cancel
@@ -46,7 +47,9 @@ Workspace
 - The main area routes on `activeTool` (plus `fillSignTab` for Fill & sign) in
   `workspace.tsx`. Background, Edit, Scan, and Signing stages fit their preview
   to the viewport. Stage-first tools keep the sheet closed when picked on a
-  phone; the sheet is settings only and opens on demand.
+  phone; the sheet is settings only and opens on demand. Scan adds a compact
+  thumbnail strip under the stage on phones, and canvas handles keep 40px
+  invisible touch targets around their small visual dots.
 
 - `src/components/app/inspector.tsx` renders `InspectorAside` on large screens
   and `InspectorSheet` on small screens; only one is mounted per breakpoint via

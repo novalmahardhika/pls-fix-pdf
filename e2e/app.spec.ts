@@ -1600,6 +1600,98 @@ test.describe("scan", () => {
 test.describe("mobile layout", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
+  test("keeps the top bar and overflow actions usable at 320px", async ({
+    page,
+  }) => {
+    await upload(page, ["sample-3p.pdf"]);
+    await page.setViewportSize({ width: 320, height: 844 });
+
+    for (const name of [
+      "Undo",
+      "Redo",
+      "Add PDFs, images, or Word files",
+      "More actions",
+      "Open tool settings",
+    ]) {
+      const button = page.getByRole("button", { name }).first();
+      await expect(button).toBeVisible();
+      await expectInViewport(button, 320);
+    }
+    const exportButton = page
+      .locator("header")
+      .getByRole("button", { name: /^(Export|PDF)$/ });
+    await expect(exportButton).toBeVisible();
+    await expectInViewport(exportButton, 320);
+
+    await page.getByRole("button", { name: "More actions" }).click();
+    await expect(
+      page.getByRole("menuitem", { name: "Recent activity" }),
+    ).toBeVisible();
+    await page.getByRole("menuitem", { name: "Recent activity" }).click();
+    await expect(
+      page.getByRole("dialog").getByText("Recent activity"),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Dark" }).click();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Light" }).click();
+    await expect(page.locator("html")).not.toHaveClass(/dark/);
+  });
+
+  test("scans photos on the main stage with a mobile page strip", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    // The Next.js dev indicator floats over the bottom-left corner where the
+    // mobile page strip sits; let clicks pass through it during the test.
+    await page.addStyleTag({
+      content: "nextjs-portal { pointer-events: none !important; }",
+    });
+    await page.getByRole("button", { name: /^Scan/ }).first().click();
+    await page
+      .getByLabel("Add scan photos")
+      .first()
+      .setInputFiles([fixture("image-a.png"), fixture("image-b.jpg")]);
+
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByText("Page 2 of 2")).toBeVisible();
+    await expect(page.getByRole("img", { name: "Scan page 2 preview" })).toBeVisible();
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const stripPage = page.getByRole("button", { name: "Show scan page 1" });
+      await expect(stripPage).toBeVisible();
+      await expectInViewport(stripPage, width);
+      const addMore = page.getByRole("button", { name: "Add more scan photos" });
+      await expect(addMore).toBeVisible();
+      await expectInViewport(addMore, width);
+    }
+
+    await page.getByRole("button", { name: "Show scan page 1" }).click();
+    await expect(page.getByText("Page 1 of 2")).toBeVisible();
+
+    await page.getByRole("button", { name: "Open tool settings" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expectInViewport(dialog, 320);
+    await dialog.getByRole("button", { name: "Grayscale" }).click();
+    await dialog.getByRole("button", { name: "Rotate right" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("img", { name: "Scan page 1 preview" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Open tool settings" }).click();
+    const { document } = await readDownloadedPdf(
+      page,
+      "Create PDF from 2 pages",
+    );
+    expect(document.getPageCount()).toBe(2);
+  });
+
   test("keeps the new convert and compress panels usable", async ({ page }) => {
     await upload(page, ["image-a.png", "sample-word.docx"]);
     await expect(

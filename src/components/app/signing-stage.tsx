@@ -90,7 +90,8 @@ export function SigningStage() {
         >
           <Button
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
+            className="size-9 sm:size-7"
             aria-label="Previous page"
             disabled={!previousPage}
             onClick={() => previousPage && goToPage(previousPage.id)}
@@ -102,7 +103,8 @@ export function SigningStage() {
           </span>
           <Button
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
+            className="size-9 sm:size-7"
             aria-label="Next page"
             disabled={!nextPage}
             onClick={() => nextPage && goToPage(nextPage.id)}

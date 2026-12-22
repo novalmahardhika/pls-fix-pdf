@@ -296,9 +296,11 @@ function PlacementOverlay({
               event.stopPropagation();
               onRemovePlacement(placement.id);
             }}
-            className="absolute -top-2.5 -right-2.5 grid size-5 place-items-center rounded-full border bg-background text-muted-foreground shadow-sm outline-none hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute -top-4 -right-4 grid size-10 place-items-center touch-none rounded-full text-muted-foreground outline-none hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <XIcon className="size-3" aria-hidden="true" />
+            <span className="grid size-5 place-items-center rounded-full border bg-background shadow-sm">
+              <XIcon className="size-3" aria-hidden="true" />
+            </span>
           </button>
           <button
             type="button"
@@ -308,9 +310,11 @@ function PlacementOverlay({
             onPointerUp={handleResizeEnd}
             onPointerCancel={handleResizeEnd}
             onClick={(event) => event.stopPropagation()}
-            className="absolute -right-2.5 -bottom-2.5 grid size-5 cursor-nwse-resize touch-none place-items-center rounded-full border bg-background text-muted-foreground shadow-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute -right-4 -bottom-4 grid size-10 cursor-nwse-resize touch-none place-items-center rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Maximize2Icon className="size-2.5" aria-hidden="true" />
+            <span className="grid size-5 place-items-center rounded-full border bg-background shadow-sm">
+              <Maximize2Icon className="size-2.5" aria-hidden="true" />
+            </span>
           </button>
         </>
       ) : null}
