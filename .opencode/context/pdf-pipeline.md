@@ -88,6 +88,9 @@ Job kinds:
 | `sign` | Stamp signature images at normalized page positions |
 | `edit-text` | Cover and replace existing text lines, or draw added text, in unrotated PDF points |
 | `fill-form` | Fill AcroForm fields and optionally flatten |
+| `docx-to-pdf` | Rebuild a parsed Word document as PDF pages |
+| `pdf-to-pptx` | Package rendered page images into a `.pptx` presentation |
+| `pptx-to-pdf` | Render parsed PowerPoint slides into a PDF with `pdf-lib` |
 
 ## Actions layer
 
@@ -104,7 +107,34 @@ Job kinds:
 
 Exports: `exportPdf`, `splitPdf`, `optimizePdf`, `imagesToPdf`,
 `convertPdfToImages`, `watermarkPdf`, `pageNumbersPdf`, `editPdf`, `signPdf`,
-`fillFormPdf`, `scanToPdf`.
+`fillFormPdf`, `scanToPdf`, `convertPdfToWord`, `wordToPdf`,
+`convertPdfToPptx`, `pptxToPdf`.
+
+## Office conversion (Word and PowerPoint)
+
+Office formats are handled as ZIP/XML packages with `fflate`; no server is
+involved and no new dependency is required.
+
+- **PDF → Word** (`.docx`): `extractWorkspaceTextLines` reads pdf.js text lines
+  and `buildDocx` writes simplified paragraphs. Images and layout are skipped.
+- **Word → PDF** (`.docx`): `parseDocx` runs on the main thread, and
+  `docx-to-pdf` rebuilds headings, lists, and simple tables with built-in PDF
+  fonts.
+- **PDF → PowerPoint** (`.pptx`): `convertPdfToPptx` rasterizes workspace pages
+  at 150 DPI JPEG, then `pdf-to-pptx` calls `buildPptx`. Each slide is one
+  full-slide image; `normalizeSlideSize` preserves the first page aspect ratio
+  and keeps slide dimensions within PowerPoint’s 1–56 inch limit
+  (72–4032 pt). Pages with other aspect ratios are fitted and centered.
+- **PowerPoint → PDF** (`.pptx`): `parsePptx` runs on the main thread and
+  extracts slide size, backgrounds, placeholders, text runs/paragraphs,
+  images (with crop/flip/rotation), shapes, lines, and basic tables. The
+  `pptx-to-pdf` job calls `renderPptxToPdf` in the worker to draw them with
+  `pdf-lib` standard fonts.
+- PowerPoint limitations are surfaced in the UI and warnings: legacy `.ppt`,
+  encrypted/corrupt files, animations/transitions, charts, SmartArt, video,
+  advanced effects, and unsupported image formats are skipped or rejected.
+  Text outside standard PDF font encoding is replaced with `?`, with a
+  post-conversion warning.
 
 ## Placement math
 

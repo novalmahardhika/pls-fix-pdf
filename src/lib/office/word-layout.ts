@@ -49,6 +49,28 @@ export function sanitizePdfText(text: string): string {
   return output;
 }
 
+/**
+ * Characters that `sanitizePdfText` would have to replace because the
+ * standard PDF fonts cannot render them.
+ */
+export function unsupportedPdfCharacters(text: string): string[] {
+  const unsupported = new Set<string>();
+  for (const char of text.normalize("NFC")) {
+    if (TEXT_REPLACEMENTS[char] !== undefined) continue;
+    if (char === "\t" || char === "\n" || char === "\r") continue;
+    const code = char.codePointAt(0) ?? 0;
+    if (
+      (code >= 0x20 && code <= 0x7e) ||
+      (code >= 0xa0 && code <= 0xff) ||
+      (code >= 0x01 && code <= 0x1f)
+    ) {
+      continue;
+    }
+    unsupported.add(char);
+  }
+  return [...unsupported];
+}
+
 export function wrapText(
   text: string,
   maxWidth: number,

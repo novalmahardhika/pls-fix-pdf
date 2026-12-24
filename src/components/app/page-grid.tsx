@@ -8,6 +8,7 @@ import {
   Minimize2Icon,
   PaletteIcon,
   PlusIcon,
+  PresentationIcon,
   ZoomInIcon,
   ZoomOutIcon,
 } from "lucide-react";
@@ -49,12 +50,12 @@ function AddPageTile() {
           <PlusIcon className="size-4" aria-hidden="true" />
         </span>
         <span className="text-xs font-medium">Add PDFs</span>
-        <span className="text-[10px] text-muted-foreground">images or Word</span>
+        <span className="text-[10px] text-muted-foreground">image, Word, PPT</span>
       </button>
       <input
         ref={inputRef}
         type="file"
-        accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
         multiple
         className="sr-only"
         tabIndex={-1}
@@ -83,6 +84,10 @@ export function PageGrid() {
   const { addFiles } = useFileIntake();
   const intakeFiles = useIntakeStore((state) => state.files);
   const wordFiles = useIntakeStore((state) => state.wordFiles);
+  const pptxFiles = useIntakeStore((state) => state.pptxFiles);
+  const hasWordFiles = wordFiles.length > 0;
+  const hasPptxFiles = pptxFiles.length > 0;
+  const hasDocQueue = hasWordFiles || hasPptxFiles;
   const openTool = (tool: "convert" | "compress" | "background") => {
     setTool(tool);
     // Background edits on the stage; the sheet is settings only.
@@ -116,36 +121,51 @@ export function PageGrid() {
         <div className="flex w-full max-w-lg flex-col items-center gap-5 text-center">
           <div className="flex flex-col gap-1.5">
             <h2 className="font-heading text-lg font-semibold tracking-tight">
-              {wordFiles.length > 0 && intakeFiles.length > 0
+              {hasDocQueue && intakeFiles.length > 0
                 ? "Your files are ready"
-                : wordFiles.length > 0
+                : hasWordFiles
                   ? "Your Word files are ready"
-                  : intakeFiles.length > 0
-                    ? "Your images are ready"
-                    : "No pages open yet"}
+                  : hasPptxFiles
+                    ? "Your PowerPoint files are ready"
+                    : intakeFiles.length > 0
+                      ? "Your images are ready"
+                      : "No pages open yet"}
             </h2>
             <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-              {wordFiles.length > 0 && intakeFiles.length > 0
-                ? "Convert your .docx queue, build or compress your images, or add an existing PDF to preview and edit its pages."
-                : wordFiles.length > 0
-                  ? "Convert your .docx queue to PDF, or add an existing PDF to preview and edit its pages."
-                  : intakeFiles.length > 0
-                    ? "Build a PDF from your image queue, compress them, edit their backgrounds, or add an existing PDF to preview and edit its pages."
-                    : "Drop a PDF to preview its pages here. Images and Word documents can be converted too."}
+              {hasDocQueue && intakeFiles.length > 0
+                ? "Convert your queued .docx or .pptx files, build or compress your images, or add an existing PDF to preview and edit its pages."
+                : hasWordFiles && hasPptxFiles
+                  ? "Convert your queued .docx or .pptx files to PDF, or add an existing PDF to preview and edit its pages."
+                  : hasWordFiles
+                    ? "Convert your .docx queue to PDF, or add an existing PDF to preview and edit its pages."
+                    : hasPptxFiles
+                      ? "Convert your .pptx queue to PDF, or add an existing PDF to preview and edit its pages."
+                      : intakeFiles.length > 0
+                        ? "Build a PDF from your image queue, compress them, edit their backgrounds, or add an existing PDF to preview and edit its pages."
+                        : "Drop a PDF to preview its pages here. Images, Word, and PowerPoint files can be converted too."}
             </p>
           </div>
 
-          {wordFiles.length > 0 || intakeFiles.length > 0 ? (
+          {hasDocQueue || intakeFiles.length > 0 ? (
             <div className="flex flex-wrap items-center justify-center gap-2">
-              {wordFiles.length > 0 ? (
+              {hasWordFiles ? (
                 <Button onClick={() => openTool("convert")}>
                   <FileTextIcon aria-hidden="true" />
                   Open Word to PDF
                 </Button>
               ) : null}
+              {hasPptxFiles ? (
+                <Button
+                  variant={hasWordFiles ? "outline" : "default"}
+                  onClick={() => openTool("convert")}
+                >
+                  <PresentationIcon aria-hidden="true" />
+                  Open PowerPoint to PDF
+                </Button>
+              ) : null}
               {intakeFiles.length > 0 ? (
                 <Button
-                  variant={wordFiles.length > 0 ? "outline" : "default"}
+                  variant={hasDocQueue ? "outline" : "default"}
                   onClick={() => openTool("convert")}
                 >
                   <ImagesIcon aria-hidden="true" />

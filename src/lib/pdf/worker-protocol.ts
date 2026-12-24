@@ -1,4 +1,5 @@
 import type { EditStyle } from "../edit/pdf-edit";
+import type { PptxPresentation } from "../office/pptx-types";
 import type { DocxBlock } from "../office/types";
 import type { PageAnchor } from "./anchors";
 
@@ -81,6 +82,10 @@ export interface WatermarkOptions {
 export interface DocxToPdfOptions extends ExportOptions {
   pageSize: "a4" | "letter";
   margin: number;
+}
+
+export interface PdfToPptxOptions {
+  baseName: string;
 }
 
 export interface PageNumberOptions {
@@ -184,6 +189,18 @@ export type PdfJob =
       kind: "docx-to-pdf";
       blocks: DocxBlock[];
       options: DocxToPdfOptions;
+    }
+  | {
+      id: string;
+      kind: "pdf-to-pptx";
+      pages: RasterPage[];
+      options: PdfToPptxOptions;
+    }
+  | {
+      id: string;
+      kind: "pptx-to-pdf";
+      presentation: PptxPresentation;
+      options: ExportOptions;
     }
   | {
       id: string;

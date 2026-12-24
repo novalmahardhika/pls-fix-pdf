@@ -3,10 +3,11 @@
 import { useCallback } from "react";
 import { toast } from "sonner";
 
-import { MAX_PAGE_COUNT, MAX_WORD_BYTES } from "@/lib/config";
+import { MAX_PAGE_COUNT, MAX_PPTX_BYTES, MAX_WORD_BYTES } from "@/lib/config";
 import { AppError, toAppError } from "@/lib/errors";
 import { pluralize } from "@/lib/format";
 import { assertImageFile, readPdfFile } from "@/lib/files";
+import { PPTX_MIME } from "@/lib/office/pptx-types";
 import { DOCX_MIME } from "@/lib/office/types";
 import { createId } from "@/lib/id";
 import { destroyPdfDocument, loadPdfDocument } from "@/lib/pdf/pdfjs";
@@ -19,6 +20,7 @@ export interface IntakeResult {
   pdfCount: number;
   imageCount: number;
   wordCount: number;
+  pptxCount: number;
 }
 
 function isPdf(file: File): boolean {
@@ -37,6 +39,16 @@ function isLegacyDoc(file: File): boolean {
   return file.type === "application/msword" || /\.doc$/i.test(file.name);
 }
 
+function isPptx(file: File): boolean {
+  return file.type === PPTX_MIME || /\.pptx$/i.test(file.name);
+}
+
+function isLegacyPpt(file: File): boolean {
+  return (
+    file.type === "application/vnd.ms-powerpoint" || /\.ppt$/i.test(file.name)
+  );
+}
+
 export function useFileIntake() {
   const addFiles = useCallback(
     async (
@@ -47,21 +59,29 @@ export function useFileIntake() {
       const images = files.filter(isImage);
       const wordDocs = files.filter(isDocx);
       const legacyDocs = files.filter(isLegacyDoc);
+      const pptxDocs = files.filter(isPptx);
+      const legacyPpts = files.filter(isLegacyPpt);
       const skipped =
         files.length -
         pdfs.length -
         images.length -
         wordDocs.length -
-        legacyDocs.length;
+        legacyDocs.length -
+        pptxDocs.length -
+        legacyPpts.length;
 
       if (
         pdfs.length === 0 &&
         images.length === 0 &&
         wordDocs.length === 0 &&
-        legacyDocs.length === 0
+        legacyDocs.length === 0 &&
+        pptxDocs.length === 0 &&
+        legacyPpts.length === 0
       ) {
-        toast.error("Choose PDF, Word (.docx), JPG, PNG, or WebP files.");
-        return { pdfCount: 0, imageCount: 0, wordCount: 0 };
+        toast.error(
+          "Choose PDF, Word (.docx), PowerPoint (.pptx), JPG, PNG, or WebP files.",
+        );
+        return { pdfCount: 0, imageCount: 0, wordCount: 0, pptxCount: 0 };
       }
 
       let pdfCount = 0;
@@ -150,10 +170,42 @@ export function useFileIntake() {
         );
       }
 
+      let pptxCount = 0;
+      const validPptxFiles: File[] = [];
+      for (const file of pptxDocs) {
+        try {
+          if (file.size === 0) {
+            throw new AppError("empty", "That PowerPoint presentation is empty.");
+          }
+          if (file.size > MAX_PPTX_BYTES) {
+            throw new AppError(
+              "too-large",
+              "That PowerPoint presentation is larger than 50 MB.",
+            );
+          }
+          validPptxFiles.push(file);
+          pptxCount += 1;
+        } catch (error) {
+          failures.push(`${file.name}: ${toAppError(error).message}`);
+        }
+      }
+
+      if (validPptxFiles.length > 0) {
+        useIntakeStore.getState().addPptxFiles(validPptxFiles);
+        useEditorStore.getState().setTool("convert");
+      }
+
+      for (const file of legacyPpts) {
+        failures.push(
+          `${file.name}: Legacy .ppt files aren't supported. Save it as .pptx and try again.`,
+        );
+      }
+
       const addedParts = [
         pdfCount > 0 ? pluralize(pdfCount, "PDF") : "",
         imageCount > 0 ? pluralize(imageCount, "image") : "",
         wordCount > 0 ? pluralize(wordCount, "Word file") : "",
+        pptxCount > 0 ? pluralize(pptxCount, "PowerPoint file") : "",
       ].filter(Boolean);
 
       if (addedParts.length > 0) {
@@ -168,7 +220,7 @@ export function useFileIntake() {
       if (skipped > 0) {
         toast.warning(`${pluralize(skipped, "file")} ignored`, {
           description:
-            "Only PDFs, Word (.docx) documents, and JPG, PNG, or WebP images are supported.",
+            "Only PDFs, Word (.docx), PowerPoint (.pptx), and JPG, PNG, or WebP images are supported.",
         });
       }
 
@@ -176,7 +228,7 @@ export function useFileIntake() {
         toast.error(failure);
       }
 
-      return { pdfCount, imageCount, wordCount };
+      return { pdfCount, imageCount, wordCount, pptxCount };
     },
     [],
   );
