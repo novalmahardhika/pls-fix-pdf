@@ -98,6 +98,7 @@ export function TopBar() {
   const setInspectorOpen = useEditorStore((state) => state.setInspectorOpen);
   const imageFiles = useIntakeStore((state) => state.files);
   const wordFiles = useIntakeStore((state) => state.wordFiles);
+  const pptxFiles = useIntakeStore((state) => state.pptxFiles);
   const scanPages = useScanStore((state) => state.pages.length);
   const { addFiles } = useFileIntake();
   const [activityOpen, setActivityOpen] = useState(false);
@@ -107,6 +108,7 @@ export function TopBar() {
   const title =
     first?.name ??
     wordFiles[0]?.name ??
+    pptxFiles[0]?.name ??
     imageFiles[0]?.name ??
     (scanPages > 0 ? "Scan session" : "Untitled workspace");
   const subtitle =
@@ -114,17 +116,20 @@ export function TopBar() {
       ? `${extra > 0 ? `+${extra} more · ` : ""}${pluralize(pages.length, "page")}`
       : wordFiles.length > 0
         ? `Word queue · ${pluralize(wordFiles.length, "file")}`
-        : imageFiles.length > 0
-          ? `Image queue · ${pluralize(imageFiles.length, "image")}`
-          : scanPages > 0
-            ? `${pluralize(scanPages, "scanned page")}`
-            : pluralize(pages.length, "page");
+        : pptxFiles.length > 0
+          ? `PowerPoint queue · ${pluralize(pptxFiles.length, "file")}`
+          : imageFiles.length > 0
+            ? `Image queue · ${pluralize(imageFiles.length, "image")}`
+            : scanPages > 0
+              ? `${pluralize(scanPages, "scanned page")}`
+              : pluralize(pages.length, "page");
 
   const closeWorkspace = () => {
     destroyAllPdfDocuments();
     useDocumentsStore.getState().clearWorkspace();
     useIntakeStore.getState().takeFiles();
     useIntakeStore.getState().takeWordFiles();
+    useIntakeStore.getState().takePptxFiles();
     useBackgroundStore.getState().reset();
     useScanStore.getState().closeSession();
     useEditorStore.getState().setTool("organize");
@@ -153,9 +158,9 @@ export function TopBar() {
           <AlertDialogHeader>
             <AlertDialogTitle>Close this workspace?</AlertDialogTitle>
             <AlertDialogDescription>
-              Open documents, page order, selections, queued images, and Word
-              files will be discarded from this tab. Anything you have not
-              exported is lost.
+              Open documents, page order, selections, queued images, Word,
+              and PowerPoint files will be discarded from this tab. Anything
+              you have not exported is lost.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -206,11 +211,11 @@ export function TopBar() {
           variant="outline"
           size="sm"
           className="size-9 px-0 sm:h-7 sm:w-auto sm:px-2.5"
-          accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
           multiple
           onFiles={addFiles}
           disabled={processing}
-          aria-label="Add PDFs, images, or Word files"
+          aria-label="Add PDFs, images, Word, or PowerPoint files"
         >
           <PlusIcon aria-hidden="true" />
           <span className="hidden sm:inline">Add files</span>

@@ -22,6 +22,9 @@ pnpm test:watch    # watch mode
   - `src/lib/files.test.ts` — PDF/image validation, header checks, data URLs
   - `src/lib/format.test.ts` — bytes, file names, pluralization
   - `src/lib/storage/schemas.test.ts` — zod defaults, fallbacks, activity caps
+  - `src/lib/office/pptx-reader.test.ts`, `pptx-writer.test.ts`,
+    `pptx-render.test.ts` — PowerPoint package parsing, slide-size
+    normalization/packaging, layout, text, shapes, tables, images, and errors
 
 Guidelines:
 
@@ -63,6 +66,10 @@ pnpm exec playwright install chromium
 | `sample-3p.pdf` | 3 pages, mixed portrait/landscape |
 | `sample-5p.pdf` | 5 portrait pages |
 | `sample-form.pdf` | text field `fullName`, checkbox `agree`, dropdown `color` |
+| `sample-word.docx` | heading, paragraph, underlined run, bullet list, and table |
+| `sample-deck.pptx` | two slides with theme colors, text, image crop, table, line, ellipse, shape, and skipped chart/transition |
+| `nonlatin-deck.pptx` | slide with text outside standard PDF fonts |
+| `broken.pptx` / `encrypted.pptx` / `legacy.ppt` | corrupt, password-protected, and legacy rejection fixtures |
 | `image-a.png` | valid generated 96×64 PNG |
 | `image-b.jpg` | valid 1×1 baseline JPEG |
 
@@ -98,6 +105,9 @@ truncated base64 images.
 8. fill a form without flattening
 9. drag a signature onto a rotated page and assert the exported image
    placement from the PDF content stream
+10. convert PDF pages to PowerPoint and PowerPoint back to a selectable PDF
+    (text, images, shapes, tables, warnings), reject corrupt/encrypted/legacy
+    PowerPoint files, and keep the Convert tabs usable at 390px and 320px
 
 ## Production check
 

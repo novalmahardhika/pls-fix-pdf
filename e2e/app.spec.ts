@@ -64,6 +64,22 @@ function pageContent(document: PDFDocument, pageIndex: number): string {
   return text.join("\n");
 }
 
+function pdfText(document: PDFDocument, pageIndex: number): string {
+  const content = pageContent(document, pageIndex);
+  const tokens: string[] = [];
+  for (const match of content.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)) {
+    const hex = match[1] ?? "";
+    let text = "";
+    for (let index = 0; index + 1 < hex.length; index += 2) {
+      text += String.fromCharCode(
+        Number.parseInt(hex.slice(index, index + 2), 16),
+      );
+    }
+    tokens.push(text);
+  }
+  return tokens.join("");
+}
+
 function imageDrawTransforms(
   document: PDFDocument,
   pageIndex: number,
@@ -368,6 +384,219 @@ test.describe("landing and workspace", () => {
     const document = await PDFDocument.load(bytes);
     expect(document.getPageCount()).toBeGreaterThanOrEqual(1);
     expect(document.getTitle()).toBe("sample-word");
+  });
+
+  test("converts PDF pages to a PowerPoint presentation", async ({ page }) => {
+    await upload(page, ["sample-3p.pdf"]);
+    await page.getByRole("button", { name: "Convert", exact: true }).click();
+    await page.getByRole("tab", { name: "PDF to PowerPoint" }).click();
+    await expect(
+      page.getByText(/Each page becomes a full-slide image/),
+    ).toBeVisible();
+
+    const { download, filePath } = await exportPdf(
+      page,
+      "Export PowerPoint (.pptx)",
+    );
+    expect(download.suggestedFilename()).toBe("sample-3p.pptx");
+    const entries = unzipSync(new Uint8Array(await readFile(filePath)));
+    const names = Object.keys(entries);
+    expect(names).toContain("[Content_Types].xml");
+    expect(names).toContain("ppt/presentation.xml");
+    expect(names).toContain("ppt/slides/slide1.xml");
+    expect(names).toContain("ppt/slides/slide2.xml");
+    expect(names).toContain("ppt/slides/slide3.xml");
+
+    const mediaNames = names.filter((name) =>
+      /^ppt\/media\/image\d+\.jpg$/.test(name),
+    );
+    expect(mediaNames).toHaveLength(3);
+    for (const mediaName of mediaNames) {
+      const data = entries[mediaName];
+      expect(data?.[0]).toBe(0xff);
+      expect(data?.[1]).toBe(0xd8);
+      expect((data?.length ?? 0) > 1000).toBe(true);
+    }
+
+    const presentation = strFromU8(
+      entries["ppt/presentation.xml"] ?? new Uint8Array(),
+    );
+    // The first page (595 x 842 pt) sets the slide size.
+    expect(presentation).toContain('cx="7556500"');
+    expect(presentation).toContain('cy="10693400"');
+    expect(presentation).toContain('<p:sldId id="256" r:id="rId2"/>');
+    expect(presentation).toContain('<p:sldId id="257" r:id="rId3"/>');
+    expect(presentation).toContain('<p:sldId id="258" r:id="rId4"/>');
+
+    const firstSlide = strFromU8(
+      entries["ppt/slides/slide1.xml"] ?? new Uint8Array(),
+    );
+    expect(firstSlide).toContain("<p:pic>");
+    expect(firstSlide).toContain('x="0" y="0"');
+    expect(firstSlide).toContain('cx="7556500" cy="10693400"');
+    expect(firstSlide).not.toContain("<a:t>");
+
+    // The landscape second page is fitted and centered in the portrait slide.
+    const secondSlide = strFromU8(
+      entries["ppt/slides/slide2.xml"] ?? new Uint8Array(),
+    );
+    const transform =
+      /<p:spPr><a:xfrm><a:off x="0" y="(\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/.exec(
+        secondSlide,
+      );
+    if (!transform) throw new Error("Missing fitted slide transform");
+    expect(Number(transform[1])).toBeGreaterThan(0);
+    expect(Number(transform[2])).toBe(7556500);
+    expect(Number(transform[3])).toBeLessThan(10693400);
+
+    const thirdSlide = strFromU8(
+      entries["ppt/slides/slide3.xml"] ?? new Uint8Array(),
+    );
+    expect(thirdSlide).toContain('x="0" y="0"');
+    expect(thirdSlide).toContain('cx="7556500" cy="10693400"');
+  });
+
+  test("converts a PowerPoint presentation to a selectable PDF", async ({
+    page,
+  }) => {
+    await upload(page, ["sample-deck.pptx"]);
+    await expect(
+      page.getByRole("heading", { name: "Your PowerPoint files are ready" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Open PowerPoint to PDF" }).click();
+    await expect(
+      page.getByRole("heading", { name: "PowerPoint queue" }),
+    ).toBeVisible();
+    await expect(page.getByText("PowerPoint queue · 1 file").first()).toBeVisible();
+
+    const { download, filePath } = await exportPdf(
+      page,
+      "Convert 1 PowerPoint file to PDF",
+    );
+    expect(download.suggestedFilename()).toBe("sample-deck.pdf");
+    const document = await PDFDocument.load(await readFile(filePath));
+    expect(document.getPageCount()).toBe(2);
+    for (const pdfPage of document.getPages()) {
+      expect(pdfPage.getSize()).toEqual({ width: 960, height: 540 });
+    }
+
+    const firstText = pdfText(document, 0);
+    expect(firstText).toContain("Quarterly Review");
+    expect(firstText).toContain("Hello from PowerPoint");
+    expect(firstText).toContain("- Editable text becomes PDF text");
+    expect(firstText).toContain("Built-in fonts only");
+    expect(firstText).toContain("Metric");
+    expect(firstText).toContain("Revenue");
+    expect(firstText).toContain("42");
+    expect(pdfText(document, 1)).toContain("Thank you");
+
+    const firstImages = imageDrawTransforms(document, 0);
+    expect(firstImages).toHaveLength(1);
+    const chartImage = firstImages[0];
+    if (!chartImage) throw new Error("Missing chart image draw");
+    expect(chartImage.center.x).toBeCloseTo(604.71, 1);
+    expect(chartImage.center.y).toBeCloseTo(380, 1);
+    expect(chartImage.width).toBeCloseTo(211.76, 1);
+    expect(chartImage.height).toBeCloseTo(120, 1);
+    expect(chartImage.rotation).toBeCloseTo(0, 1);
+
+    const secondImages = imageDrawTransforms(document, 1);
+    expect(secondImages).toHaveLength(1);
+    const closingImage = secondImages[0];
+    if (!closingImage) throw new Error("Missing closing image draw");
+    expect(closingImage.center.x).toBeCloseTo(481.45, 1);
+    expect(closingImage.center.y).toBeCloseTo(318, 1);
+    expect(closingImage.width).toBeCloseTo(144, 1);
+    expect(closingImage.height).toBeCloseTo(144, 1);
+    // The fixture rotates 15° clockwise (900000 / 60000) and flips
+    // horizontally, so the effective page-space x-axis points at 165°.
+    expect(closingImage.rotation).toBeCloseTo(165, 0);
+
+    await expect(
+      page.getByText("Some PowerPoint features were skipped"),
+    ).toBeVisible();
+    await expect(page.getByText(/Charts were skipped/)).toBeVisible();
+    await expect(
+      page.getByText(/Animations and transitions were skipped/),
+    ).toBeVisible();
+    await expect(page.getByText("PowerPoint to PDF ready")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "PowerPoint queue" }),
+    ).toHaveCount(0);
+  });
+
+  test("replaces non-Latin PowerPoint text and warns about it", async ({
+    page,
+  }) => {
+    await upload(page, ["nonlatin-deck.pptx"]);
+    await page.getByRole("button", { name: "Open PowerPoint to PDF" }).click();
+    const { filePath } = await exportPdf(
+      page,
+      "Convert 1 PowerPoint file to PDF",
+    );
+    const document = await PDFDocument.load(await readFile(filePath));
+    expect(document.getPageCount()).toBe(1);
+    expect(pdfText(document, 0)).toContain("Hello ???");
+    await expect(
+      page.getByText("Some PowerPoint features were skipped"),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Characters outside standard PDF fonts were replaced/),
+    ).toBeVisible();
+  });
+
+  test("rejects corrupt PowerPoint files without downloading", async ({
+    page,
+  }) => {
+    await upload(page, ["broken.pptx"]);
+    await page.getByRole("button", { name: "Open PowerPoint to PDF" }).click();
+    const downloads: string[] = [];
+    page.on("download", (download) => {
+      downloads.push(download.suggestedFilename());
+    });
+    await page
+      .getByRole("button", { name: "Convert 1 PowerPoint file to PDF" })
+      .click();
+    await expect(
+      page.getByText("That file is not a valid .pptx presentation."),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "PowerPoint queue" }),
+    ).toBeVisible();
+    expect(downloads).toEqual([]);
+  });
+
+  test("rejects encrypted PowerPoint files with a password message", async ({
+    page,
+  }) => {
+    await upload(page, ["encrypted.pptx"]);
+    await page.getByRole("button", { name: "Open PowerPoint to PDF" }).click();
+    await page
+      .getByRole("button", { name: "Convert 1 PowerPoint file to PDF" })
+      .click();
+    await expect(
+      page.getByText(
+        "Password-protected PowerPoint files aren't supported. Save the presentation as an unencrypted .pptx file.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole("tabpanel", { name: "PowerPoint to PDF" })
+        .getByText("encrypted.pptx"),
+    ).toBeVisible();
+  });
+
+  test("rejects legacy PowerPoint files during intake", async ({ page }) => {
+    await upload(page, ["legacy.ppt"]);
+    await expect(page.getByText(/Legacy \.ppt files aren't supported/)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Your PowerPoint files are ready" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", {
+        name: "Drop PDFs, images, Word, or PowerPoint files here, or click to browse",
+      }),
+    ).toBeVisible();
   });
 
   test("converts PDF pages to a zip of images", async ({ page }) => {
@@ -1609,7 +1838,7 @@ test.describe("mobile layout", () => {
     for (const name of [
       "Undo",
       "Redo",
-      "Add PDFs, images, or Word files",
+      "Add PDFs, images, Word, or PowerPoint files",
       "More actions",
       "Open tool settings",
     ]) {
@@ -1719,6 +1948,8 @@ test.describe("mobile layout", () => {
         /Images → PDF/,
         /PDF → Word/,
         /Word → PDF/,
+        /^PDF to PowerPoint$/,
+        /^PowerPoint to PDF$/,
       ]) {
         const tab = page.getByRole("tab", { name });
         await expect(tab).toBeVisible();

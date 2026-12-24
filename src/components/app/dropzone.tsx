@@ -40,7 +40,7 @@ export function Dropzone({ onFiles, className, compact = false }: DropzoneProps)
     <div
       role="button"
       tabIndex={0}
-      aria-label="Drop PDFs, images, or Word documents here, or click to browse"
+      aria-label="Drop PDFs, images, Word, or PowerPoint files here, or click to browse"
       onClick={() => inputRef.current?.click()}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
@@ -73,7 +73,7 @@ export function Dropzone({ onFiles, className, compact = false }: DropzoneProps)
       <input
         ref={inputRef}
         type="file"
-        accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
         multiple
         className="sr-only"
         tabIndex={-1}
@@ -119,12 +119,12 @@ export function Dropzone({ onFiles, className, compact = false }: DropzoneProps)
               ? "Drop to open"
               : compact
                 ? "Drop more files, or browse"
-                : "Drop PDFs, images, or Word files here"}
+                : "Drop PDFs, images, Word, or PowerPoint files here"}
         </p>
         <p className="text-xs text-muted-foreground sm:text-sm">
           <span className="font-medium text-foreground">Click to browse</span>
           {" · "}
-          PDF, JPG, PNG, WebP, DOCX · up to {MAX_PDF_MB} MB
+          PDF, JPG, PNG, WebP, DOCX, PPTX · up to {MAX_PDF_MB} MB
         </p>
       </div>
 

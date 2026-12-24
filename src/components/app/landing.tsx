@@ -44,7 +44,7 @@ const STEPS = [
   {
     icon: MousePointerClickIcon,
     title: "Drop files",
-    body: "Pick PDFs, images, or Word files. They are read straight into this tab and processed locally.",
+    body: "Pick PDFs, images, Word, or PowerPoint files. They are read straight into this tab and processed locally.",
   },
   {
     icon: SlidersHorizontalIcon,
@@ -59,7 +59,7 @@ const STEPS = [
 ] as const;
 
 const PDF_ACCEPT = "application/pdf,.pdf";
-const ANY_ACCEPT = `${PDF_ACCEPT},image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document`;
+const ANY_ACCEPT = `${PDF_ACCEPT},image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation`;
 
 export function Landing() {
   const { addFiles } = useFileIntake();
@@ -90,7 +90,7 @@ export function Landing() {
           ? imageTool
           : "convert",
       );
-    } else if (result.wordCount > 0) {
+    } else if (result.wordCount > 0 || result.pptxCount > 0) {
       setTool("convert");
     }
     setPickingTool(null);
@@ -157,8 +157,8 @@ export function Landing() {
                 Merge, organize, split, compress, convert, watermark, number,
                 fill, and sign PDFs. Scan document photos into a PDF, compress
                 images, remove or replace image
-                backgrounds, and convert PDF ↔ Word too — all inside your
-                browser. Your files never leave this tab.
+                backgrounds, and convert between PDF, Word, and PowerPoint too
+                — all inside your browser. Your files never leave this tab.
               </p>
             </div>
 

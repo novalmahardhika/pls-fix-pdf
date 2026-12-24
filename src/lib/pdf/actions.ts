@@ -6,6 +6,7 @@ import {
   normalizeEditText,
   unsupportedCharacters,
 } from "@/lib/edit/pdf-edit";
+import { MAX_PPTX_BYTES } from "@/lib/config";
 import { formatBytes, formatSizeChange, pluralize, sanitizeFileName } from "@/lib/format";
 import { downloadBlob, downloadBytes, downloadZip } from "@/lib/download";
 import { compressImageFile, normalizeImageFile } from "@/lib/images";
@@ -18,8 +19,15 @@ import {
 import type { PixelBuffer } from "@/lib/pixels";
 import { parseDocx } from "@/lib/office/docx-reader";
 import { buildDocx } from "@/lib/office/docx-writer";
+import { parsePptx } from "@/lib/office/pptx-reader";
+import {
+  PPTX_MIME,
+  type PptxPresentation,
+  type PptxTextBody,
+} from "@/lib/office/pptx-types";
 import { extractWorkspaceTextLines } from "@/lib/office/pdf-extract";
 import { DOCX_MIME } from "@/lib/office/types";
+import { unsupportedPdfCharacters } from "@/lib/office/word-layout";
 import {
   assertRenderNotCancelled,
   clearRenderCancellation,
@@ -109,6 +117,8 @@ function jobTotal(job: PdfJob): number {
       return job.pages.length;
     case "docx-to-pdf":
       return job.blocks.length;
+    case "pptx-to-pdf":
+      return job.presentation.slides.length;
     case "fill-form":
       return job.pages.length;
     case "edit-text":
@@ -834,6 +844,199 @@ export async function wordToPdf(options: {
     if (failures.length > 0) {
       toast.warning(`${pluralize(failures.length, "file")} skipped`, {
         description: toAppError(failures[0]).message,
+      });
+    }
+    return true;
+  } catch (error) {
+    reportError(error);
+    return false;
+  } finally {
+    clearRenderCancellation(jobId);
+    useProcessingStore.getState().finish();
+  }
+}
+
+export async function convertPdfToPptx(options?: {
+  baseName?: string;
+}): Promise<void> {
+  const jobId = createId();
+  try {
+    const { sources, pages } = requireWorkspace();
+    const baseName = sanitizeFileName(
+      options?.baseName ?? defaultBaseName(sources),
+    );
+    useProcessingStore.getState().start(jobId, "Rendering pages", pages.length);
+    try {
+      const rasterPages = await rasterizeWorkspacePages(
+        sources,
+        pages,
+        { dpi: 150, quality: 0.9, format: "jpg" },
+        (progress) => useProcessingStore.getState().update(progress),
+        jobId,
+      );
+      assertRenderNotCancelled(jobId);
+      const result = await runPdfJob(
+        {
+          id: jobId,
+          kind: "pdf-to-pptx",
+          pages: rasterPages,
+          options: { baseName },
+        },
+        (progress) => useProcessingStore.getState().update(progress),
+      );
+      deliver(result.outputs, {
+        baseName,
+        tool: "convert",
+        action: "PowerPoint presentation",
+        mime: PPTX_MIME,
+      });
+    } finally {
+      clearRenderCancellation(jobId);
+      useProcessingStore.getState().finish();
+    }
+  } catch (error) {
+    reportError(error);
+  }
+}
+
+function presentationHasUnsupportedCharacters(
+  presentation: PptxPresentation,
+): boolean {
+  let found = false;
+  const visitBody = (body: PptxTextBody | undefined): void => {
+    if (!body || found) return;
+    for (const paragraph of body.paragraphs) {
+      for (const run of paragraph.runs) {
+        if (unsupportedPdfCharacters(run.text).length > 0) {
+          found = true;
+          return;
+        }
+      }
+    }
+  };
+
+  for (const slide of presentation.slides) {
+    for (const element of slide.elements) {
+      if (element.kind === "shape") {
+        visitBody(element.text);
+      } else if (element.kind === "table") {
+        for (const row of element.rows) {
+          for (const cell of row.cells) visitBody(cell.text);
+        }
+      }
+      if (found) return true;
+    }
+  }
+  return false;
+}
+
+export async function pptxToPdf(options: {
+  files: File[];
+}): Promise<boolean> {
+  const jobId = createId();
+  try {
+    if (options.files.length === 0) {
+      throw new AppError("empty", "Add a .pptx file first.");
+    }
+    useProcessingStore
+      .getState()
+      .start(jobId, "Reading PowerPoint files", options.files.length);
+
+    const outputs: PdfOutputPayload[] = [];
+    const failures: unknown[] = [];
+    const warnings = new Set<string>();
+    let completed = 0;
+
+    for (const file of options.files) {
+      assertRenderNotCancelled(jobId);
+      try {
+        const baseName =
+          sanitizeFileName(file.name.replace(/\.pptx$/i, "")) || "presentation";
+        useProcessingStore.getState().update({
+          phase: `Reading ${file.name}`,
+          completed,
+          total: options.files.length,
+        });
+        if (file.size > MAX_PPTX_BYTES) {
+          throw new AppError(
+            "too-large",
+            "That PowerPoint presentation is larger than 50 MB.",
+          );
+        }
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let presentation: PptxPresentation;
+        try {
+          presentation = parsePptx(bytes);
+        } catch (error) {
+          throw new AppError(
+            "corrupt",
+            error instanceof Error
+              ? error.message
+              : "That file is not a valid .pptx presentation.",
+            { cause: error },
+          );
+        }
+        for (const warning of presentation.warnings) warnings.add(warning);
+        if (presentationHasUnsupportedCharacters(presentation)) {
+          warnings.add(
+            "Characters outside standard PDF fonts were replaced with '?'.",
+          );
+        }
+        assertRenderNotCancelled(jobId);
+        const result = await runPdfJob(
+          {
+            id: jobId,
+            kind: "pptx-to-pdf",
+            presentation,
+            options: { baseName, title: baseName },
+          },
+          (progress) => useProcessingStore.getState().update(progress),
+        );
+        const output = result.outputs[0];
+        if (output) outputs.push(output);
+        completed += 1;
+        useProcessingStore.getState().update({
+          phase: "Converting PowerPoint files",
+          completed,
+          total: options.files.length,
+        });
+      } catch (error) {
+        if (isCancelled(error)) throw error;
+        failures.push(error);
+        completed += 1;
+        useProcessingStore.getState().update({
+          phase: "Converting PowerPoint files",
+          completed,
+          total: options.files.length,
+        });
+      }
+    }
+
+    if (outputs.length === 0) {
+      throw failures[0] ?? new AppError("unknown", "No output was produced.");
+    }
+
+    const firstName = (options.files[0]?.name ?? "presentation").replace(
+      /\.pptx$/i,
+      "",
+    );
+    const baseName = sanitizeFileName(firstName) || "presentation";
+    deliver(outputs, {
+      baseName,
+      tool: "convert",
+      action: "PowerPoint to PDF",
+      mode: outputs.length > 1 ? "zip" : "separate",
+      zipName: `${baseName}-powerpoint-pdfs.zip`,
+    });
+
+    if (failures.length > 0) {
+      toast.warning(`${pluralize(failures.length, "file")} skipped`, {
+        description: toAppError(failures[0]).message,
+      });
+    }
+    if (warnings.size > 0) {
+      toast.warning("Some PowerPoint features were skipped", {
+        description: [...warnings].join(" "),
       });
     }
     return true;

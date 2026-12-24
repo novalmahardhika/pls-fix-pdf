@@ -69,6 +69,8 @@ Dropzone / FilePickButton
   → useFileIntake(files)
       PDFs:  readPdfFile (size + %PDF check) → loadPdfDocument → addSource
       Images: assertImageFile → useIntakeStore.addFiles → setTool("convert")
+      Word/PowerPoint: validate size → useIntakeStore.addWordFiles/addPptxFiles
+                      → setTool("convert")
   → toast summary (errors are listed per file)
 ```
 
@@ -76,7 +78,10 @@ Dropzone / FilePickButton
   signature before parsing.
 - Encrypted PDFs surface the pdf.js password error as a toast; there is no
   password prompt.
-- Adding images alone opens the workspace on the Convert → Images → PDF tab.
+- Adding Word or PowerPoint files alone opens the workspace on the Convert
+  queue tab (`from-word` or `from-pptx`); adding images alone opens the
+  Convert → Images → PDF tab. Legacy `.doc`/`.ppt` files and oversized
+  `.docx`/`.pptx` files are rejected during intake with per-file errors.
 - Removing a source calls `destroyPdfDocument` through `useSourceCleanup` in
   `workspace.tsx`.
 

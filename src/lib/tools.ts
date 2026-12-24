@@ -60,9 +60,9 @@ export const TOOLS: readonly ToolMeta[] = [
   {
     id: "convert",
     name: "Convert",
-    tagline: "PDF ↔ images and Word",
+    tagline: "PDF, images, Word, slides",
     description:
-      "Export pages as JPG or PNG, build PDFs from images, and convert between PDF and Word (.docx).",
+      "Export pages as JPG or PNG, build PDFs from images, and convert between PDF, Word (.docx), and PowerPoint (.pptx).",
     icon: FileImage,
   },
   {

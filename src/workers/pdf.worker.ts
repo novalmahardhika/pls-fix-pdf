@@ -22,6 +22,8 @@ import {
   type EditStyle,
 } from "../lib/edit/pdf-edit";
 import { isUntouchedSingleSource, shouldKeepOriginal } from "../lib/pdf/optimize";
+import { buildPptx } from "../lib/office/pptx-writer";
+import { renderPptxToPdf } from "../lib/office/pptx-render";
 import { sanitizePdfText, wrapText } from "../lib/office/word-layout";
 import type { DocxBlock, DocxRunData } from "../lib/office/types";
 import { signatureDrawRect } from "../lib/pdf/signature-placement";
@@ -1089,6 +1091,62 @@ async function runDocxToPdf(
   return { outputs: [file] };
 }
 
+async function runPdfToPptx(
+  job: Extract<PdfJob, { kind: "pdf-to-pptx" }>,
+  onProgress?: (progress: ProgressUpdate) => void,
+): Promise<PdfResult> {
+  assertNotCancelled(job.id);
+  if (job.pages.length === 0) {
+    throw new Error("Add at least one page to build a PowerPoint file.");
+  }
+  const bytes = buildPptx(
+    job.pages.map((page) => ({
+      width: page.width,
+      height: page.height,
+      image: {
+        type: page.image.type,
+        bytes: page.image.bytes,
+        width: page.image.width,
+        height: page.image.height,
+      },
+    })),
+  );
+  report(
+    onProgress,
+    "Building PowerPoint",
+    job.pages.length,
+    job.pages.length,
+  );
+  const file = makeOutput(
+    bytes,
+    `${job.options.baseName}.pptx`,
+    job.pages.length,
+  );
+  return { outputs: [file] };
+}
+
+async function runPptxToPdf(
+  job: Extract<PdfJob, { kind: "pptx-to-pdf" }>,
+  onProgress?: (progress: ProgressUpdate) => void,
+): Promise<PdfResult> {
+  const output = await PDFDocument.create();
+  await renderPptxToPdf(output, job.presentation, {
+    assertNotCancelled: () => assertNotCancelled(job.id),
+    reportSlide: (completed, total) =>
+      report(onProgress, "Laying out slides", completed, total),
+  });
+  applyMetadata(output, {
+    ...job.options,
+    title: job.options.baseName,
+  });
+  const file = await saveDocument(
+    output,
+    pdfName(job.options.baseName),
+    output.getPageCount(),
+  );
+  return { outputs: [file] };
+}
+
 async function runJob(
   job: PdfJob,
   onProgress?: (progress: ProgressUpdate) => void,
@@ -1177,6 +1235,10 @@ async function runJob(
       }
       case "docx-to-pdf":
         return await runDocxToPdf(job, onProgress);
+      case "pdf-to-pptx":
+        return await runPdfToPptx(job, onProgress);
+      case "pptx-to-pdf":
+        return await runPptxToPdf(job, onProgress);
       case "fill-form":
         return await runFillForm(job, onProgress);
       default: {

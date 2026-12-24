@@ -19,7 +19,7 @@ export history are written to `localStorage`.
 | Merge | Combine PDFs and images into one page order |
 | Split | Extract ranges or split every N pages; separate files or a zip |
 | Compress | Optimize metadata/object streams, rasterize PDF pages, or compress JPG/PNG/WebP images |
-| Convert | PDF → JPG/PNG, images → PDF, PDF → Word (.docx), and Word (.docx) → PDF |
+| Convert | PDF → JPG/PNG, images → PDF, PDF ↔ Word (.docx), and PDF ↔ PowerPoint (.pptx) |
 | Watermark | Text or image stamps with opacity, angle, tiling, page ranges |
 | Page numbers | Custom formats, anchors, starts, skip-first, page ranges |
 | Edit | Replace or delete existing text lines and add new text directly on the page, with font family, size, style, color, and a background cover |
@@ -112,6 +112,15 @@ pnpm preview
 - Word → PDF supports `.docx` text, headings, lists, and simple tables with
   built-in Latin fonts. Legacy `.doc`, embedded images/charts, and complex
   layouts are not preserved.
+- PDF → PowerPoint renders each page as a full-slide image in the current page
+  order. The first page sets the slide dimensions (kept within PowerPoint’s
+  1–56 inch limit), and other aspect ratios are fitted and centered; slides are
+  not editable PowerPoint shapes.
+- PowerPoint → PDF reads `.pptx` files and rebuilds selectable text, embedded
+  JPG/PNG images, basic shapes, lines, and simple tables with built-in Latin
+  fonts. Legacy `.ppt`, encrypted files, animations/transitions, charts,
+  SmartArt, video, advanced effects, and unsupported media are skipped with
+  warnings; characters outside standard PDF fonts become `?`.
 - Signatures exist for the current session only.
 - Scan exports photo pages only: there is no OCR, automatic edge detection, or
   perspective correction. Camera capture needs permission and a secure
